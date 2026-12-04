@@ -490,17 +490,14 @@ end
 
 -- second and third results: seconds left and total duration (nil when absent or untimed)
 local function HasBuff(unit, buff)
-	for i = 1, 40 do
-		local name, _, _, _, _, duration, expires = UnitBuff(unit, i)
-		if not name then return false end
-		for _, a in ipairs(buff.auras) do
-			if a == name then
-				if expires and expires > 0 then
-					local left = expires - GetTime()
-					return left >= REBUFF_BELOW, left, duration
-				end
-				return true
+	for _, aura in ipairs(buff.auras) do
+		local name, _, _, _, _, duration, expires = UnitBuff(unit, aura) -- lookup by name
+		if name then
+			if expires and expires > 0 then
+				local left = expires - GetTime()
+				return left >= REBUFF_BELOW, left, duration
 			end
+			return true
 		end
 	end
 	return false
@@ -539,21 +536,25 @@ end
 
 -- the row I cast from: saved assignment for paladins and warriors,
 -- presumed otherwise (an unassigned warrior keeps alternating shouts)
+local presumedRows = {} -- MyRow runs every scan, so its presumed rows are built once (read only)
 local function MyRow()
 	if not CASTERS[MY_CLASS] then return nil end
 	if MY_CLASS == "PALADIN" then return RallyDB.assign[ME] end
-	local index = 0
-	for _, r in ipairs(Roster()) do
-		if r.class == MY_CLASS then
-			index = index + 1
-			if r.name == ME then
-				-- only grid classes read saved assignments; everyone else presumes
-				local saved = GRID[MY_CLASS] and RallyDB.assign[ME]
-				if saved and next(saved) then return saved end
-				return PresumedRow(MY_CLASS, index)
-			end
+	if debugOn then return nil end -- I am not part of the fake raid
+	-- only grid classes read saved assignments; everyone else presumes
+	local saved = GRID[MY_CLASS] and RallyDB.assign[ME]
+	if saved and next(saved) then return saved end
+	local index = 1 -- my position by name among the group's warriors
+	if MY_CLASS == "WARRIOR" then
+		for _, u in ipairs(Units()) do
+			local name = UnitName(u)
+			local _, class = UnitClass(u)
+			if name and class == MY_CLASS and name < ME then index = index + 1 end
 		end
 	end
+	local parity = index % 2
+	presumedRows[parity] = presumedRows[parity] or PresumedRow(MY_CLASS, index)
+	return presumedRows[parity]
 end
 
 local function FakeScan() -- fake "missing buffs" list for the debug raid
@@ -620,11 +621,12 @@ local function SkipBuff(bkey, size) return bkey == "THORNS" and size > THORNS_MA
 local lowestLeft, lowestDur -- least time left on any of my buffs among the raiders scanned, and that buff's full duration
 
 local people = {} -- scanned raiders for the button tooltip: name, class, least time left on my buffs, missing
+local seenPeople, personPool = {}, {} -- reused between scans to avoid per-second garbage
 
 local function Scan()
 	lowestLeft, lowestDur = nil, nil
-	people = {}
-	local seenPeople = {}
+	wipe(people)
+	wipe(seenPeople)
 	if debugOn then return FakeScan() end
 	local list, cast = {}, nil
 	if UnitIsDeadOrGhost("player") then return list end
@@ -637,7 +639,8 @@ local function Scan()
 	end
 	local row = MyRow()
 	if not row then return list end
-	local refresh -- with nobody missing: the buff with the least time left, to be recast
+	-- with nobody missing: the buff with the least time left, to be recast
+	local reLeft, reKey, reSpell, reUnit, reTarget
 	local byClass -- units grouped by class, built on first use and shared by all buffs
 	for _, class in ipairs(CLASSES) do
 		local opt = row[class] and ASSIGN[row[class]]
@@ -668,9 +671,12 @@ local function Scan()
 						local pname = UnitName(u)
 						local p = seenPeople[pname]
 						if not p then
-							p = { name = pname, class = class }
+							local n = #people + 1
+							p = personPool[n]
+							if p then wipe(p) else p = {}; personPool[n] = p end
+							p.name, p.class = pname, class
 							seenPeople[pname] = p
-							people[#people + 1] = p
+							people[n] = p
 						end
 						local usable = false
 						if not UnitIsConnected(u) then p.off = true
@@ -686,21 +692,20 @@ local function Scan()
 							end
 							p.key = p.key or bkey
 							if left and (not lowestLeft or left < lowestLeft) then lowestLeft, lowestDur = left, dur end
-							if has and left and (not refresh or left < refresh.left) then
-								local target = not onSelf and UnitName(u) or nil
+							if has and left and (not reLeft or left < reLeft) then
+								local target = not onSelf and pname or nil
 								if not target or (skipUntil[target] or 0) < GetTime() then
-									refresh = { left = left, castIt = { key = bkey, spell = spell,
-										unit = onSelf and "player" or u, target = target } }
+									reLeft, reKey, reSpell = left, bkey, spell
+									reUnit, reTarget = onSelf and "player" or u, target
 								end
 							end
 							if not has then
-							local name = UnitName(u)
-							local entry = byName[name]
+							local entry = byName[pname]
 							if not entry then
-								entry = { name = name, class = class, buffs = {},
+								entry = { name = pname, class = class, buffs = {},
 									castIt = { key = bkey, spell = spell, unit = onSelf and "player" or u,
-											target = not onSelf and name or nil } }
-								byName[name] = entry
+											target = not onSelf and pname or nil } }
+								byName[pname] = entry
 								list[#list + 1] = entry
 							end
 							entry.buffs[#entry.buffs + 1] = bkey
@@ -711,9 +716,8 @@ local function Scan()
 			end
 		end
 	end
-	local now, confirmed, time = {}, {}, GetTime()
-	for _, e in ipairs(list) do now[e.name] = true end
-	for name in pairs(seenMissing) do if not now[name] then seenMissing[name] = nil end end
+	local confirmed, time = {}, GetTime()
+	for name in pairs(seenMissing) do if not byName[name] then seenMissing[name] = nil end end
 	for _, e in ipairs(list) do
 		if seenMissing[e.name] then
 			confirmed[#confirmed + 1] = e
@@ -723,7 +727,9 @@ local function Scan()
 		end
 		seenMissing[e.name] = true
 	end
-	if not cast and #list == 0 and refresh then cast = refresh.castIt end
+	if not cast and #list == 0 and reLeft then
+		cast = { key = reKey, spell = reSpell, unit = reUnit, target = reTarget }
+	end
 	return confirmed, cast
 end
 
@@ -861,15 +867,17 @@ end
 
 local lastList = {}
 
+local function SortKey(x) return x.missing and -1 or x.left or (x.off and 4e12 or x.dead and 3e12 or x.oor and 2e12 or 1e12) end
+local function ByUrgency(a, b)
+	local ka, kb = SortKey(a), SortKey(b)
+	if ka ~= kb then return ka < kb end
+	return a.name < b.name
+end
+
 -- hovering the button turns the list into everyone scanned, a timer or status on the right:
 -- missing first, then the least time left; buffs without a timer, dead, offline and out of range last
 local function ShowPeople()
-	table.sort(people, function(a, b)
-		local function key(x) return x.missing and -1 or x.left or (x.off and 4e12 or x.dead and 3e12 or x.oor and 2e12 or 1e12) end
-		local ka, kb = key(a), key(b)
-		if ka ~= kb then return ka < kb end
-		return a.name < b.name
-	end)
+	table.sort(people, ByUrgency)
 	local n = math.min(#people, 25)
 	for i = 1, n do
 		local line, p = GetListLine(i), people[i]
