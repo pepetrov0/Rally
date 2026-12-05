@@ -396,7 +396,7 @@ function Rally_Refresh()
 		row:Show()
 	end
 	for i = #roster + 1, #rows do rows[i]:Hide() end
-	frame:SetHeight(ROWS_TOP + 70 + math.max(#roster, 1) * ROW_H)
+	frame:SetHeight(ROWS_TOP + frame.footer + math.max(#roster, 1) * ROW_H)
 	SetShown(frame.empty, #roster == 0)
 end
 
@@ -445,6 +445,7 @@ local function BuildWindow()
 	close:SetPoint("TOPRIGHT", -6, -6)
 
 	local HEAD = CELL - 6 -- class icon size, a bit smaller than a cell
+	frame.heads, frame.footer = {}, 70 -- footer: room below the rows; skins may change it
 	for c, class in ipairs(CLASSES) do
 		local h = CreateFrame("Frame", nil, frame)
 		Size(h, HEAD, HEAD)
@@ -454,6 +455,7 @@ local function BuildWindow()
 		t:SetTexture("Interface\\WorldStateFrame\\Icons-Classes")
 		t:SetTexCoord(unpack(CLASS_ICON_TCOORDS[class]))
 		h:EnableMouse(true)
+		frame.heads[c] = h
 		h:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_TOP")
 			GameTooltip:SetText(LOCALIZED_CLASS_NAMES_MALE[class])
@@ -470,7 +472,7 @@ local function BuildWindow()
 	hint:SetJustifyH("CENTER")
 	hint:SetText("Click: next   Shift-click: whole row   Right-click: previous")
 
-	Skin("window", frame, close, title)
+	Skin("window", frame, close, title, hint)
 end
 
 ---------------------------------------------------------------------------

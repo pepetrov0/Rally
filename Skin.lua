@@ -74,7 +74,32 @@ function Rally.Skin(kind, a, b, c)
 		SlotTexture(a, "OVERLAY", "UI-Quickslot2", size)
 		a:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
 	elseif kind == "castbutton" then -- a = secure cast button
-		SlotTexture(a.iconFrame, "OVERLAY", "UI-Quickslot2", a.iconFrame:GetWidth())
+		-- the template's 22px art looks stretched at this size: use a tooltip-style
+		-- panel, matching the missing-buffs list above it
+		a:SetNormalTexture("")
+		a:SetPushedTexture("")
+		a:SetDisabledTexture("")
+		a:SetBackdrop({
+			bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 16, edgeSize = 16,
+			insets = { left = 4, right = 4, top = 4, bottom = 4 },
+		})
+		a:SetBackdropColor(0.25, 0.03, 0.03, 0.95)
+		-- keep the highlight and the flash inside the border
+		local function Inside(region)
+			region:ClearAllPoints()
+			region:SetPoint("TOPLEFT", a, "TOPLEFT", 4, -4)
+			region:SetPoint("BOTTOMRIGHT", a, "BOTTOMRIGHT", -4, 4)
+		end
+		a:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+		Inside(a:GetHighlightTexture())
+		Inside(a.flash)
+		-- smaller icon, so its slot border clears the button's border
+		a.iconFrame:SetWidth(22)
+		a.iconFrame:SetHeight(22)
+		a.iconFrame:SetPoint("LEFT", 9, 0)
+		SlotTexture(a.iconFrame, "OVERLAY", "UI-Quickslot2", 22)
 	end
 end
 
@@ -82,10 +107,22 @@ local E = ElvUI and unpack(ElvUI)
 local S = E and E:GetModule("Skins", true)
 if not S then return end
 
-function Rally.Skin(kind, a, b)
-	if kind == "window" then -- a = frame, b = close button
-		a:SetTemplate("Transparent")
+function Rally.Skin(kind, a, b, c, d)
+	if kind == "window" then -- a = frame, b = close button, c = title, d = hint
+		a:SetTemplate("Default") -- opaque: text behind a transparent window bleeds through
+		c:FontTemplate(nil, 14, "OUTLINE")
+		c:ClearAllPoints()
+		c:SetPoint("CENTER", a, "TOP", 0, -18)
 		S:HandleCloseButton(b)
+		b:ClearAllPoints()
+		b:SetPoint("CENTER", a, "TOPRIGHT", -18, -18) -- level with the title
+		for _, h in ipairs(a.heads) do
+			local p, rel, rp, x = h:GetPoint()
+			h:SetPoint(p, rel, rp, x, -40)
+		end
+		a.footer = 40
+		d:ClearAllPoints()
+		d:SetPoint("BOTTOM", 0, 10)
 	elseif kind == "cell" then
 		a:SetTemplate("Default")
 		a:StyleButton()
