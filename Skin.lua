@@ -109,7 +109,7 @@ if not S then return end
 
 function Rally.Skin(kind, a, b, c, d)
 	if kind == "window" then -- a = frame, b = close button, c = title, d = hint
-		a:SetTemplate("Default") -- opaque: text behind a transparent window bleeds through
+		a:SetTemplate("Transparent")
 		c:FontTemplate(nil, 14, "OUTLINE")
 		c:ClearAllPoints()
 		c:SetPoint("CENTER", a, "TOP", 0, -18)
