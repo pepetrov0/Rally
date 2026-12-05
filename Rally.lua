@@ -17,7 +17,7 @@
      event driven.
 ]]
 
-Rally = Rally or {} -- Skin.lua adds Rally.Skin when ElvUI is present
+Rally = Rally or {} -- Skin.lua adds Rally.Skin
 local ME = UnitName("player")
 local _, MY_CLASS = UnitClass("player") -- never changes, so looked up once
 local assigns -- the assignment table in use: real RallyDB.assign, or fake in debug
@@ -247,7 +247,7 @@ local PITCH, ROW_H = CELL + GAP, CELL + 6
 local ROWS_TOP = 84 -- distance from the window top to the first row
 local frame, rows = nil, {}
 
--- let an optional skin (ElvUI) restyle a widget; never breaks the addon
+-- let Skin.lua (Blizzard art or ElvUI) restyle a widget; never breaks the addon
 local skinFailed
 local function Skin(kind, ...)
 	if not Rally.Skin or skinFailed then return end
@@ -432,11 +432,7 @@ local function BuildWindow()
 		tile = true, tileSize = 32, edgeSize = 32,
 		insets = { left = 11, right = 12, top = 12, bottom = 11 },
 	})
-	frame:SetMovable(true)
-	frame:EnableMouse(true)
-	frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnDragStart", frame.StartMoving)
-	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+	frame:EnableMouse(true) -- clicks must not fall through to the world
 	frame:SetScript("OnShow", Rally_Refresh)
 	frame:Hide()
 	tinsert(UISpecialFrames, "RallyFrame")
@@ -452,7 +448,7 @@ local function BuildWindow()
 	for c, class in ipairs(CLASSES) do
 		local h = CreateFrame("Frame", nil, frame)
 		Size(h, HEAD, HEAD)
-		h:SetPoint("TOPLEFT", PAD + NAME_W + (c - 1) * PITCH + (CELL - HEAD) / 2, -ROWS_TOP + 40)
+		h:SetPoint("TOPLEFT", PAD + NAME_W + (c - 1) * PITCH + (CELL - HEAD) / 2, -ROWS_TOP + 46)
 		local t = h:CreateTexture(nil, "ARTWORK")
 		t:SetAllPoints()
 		t:SetTexture("Interface\\WorldStateFrame\\Icons-Classes")
@@ -474,7 +470,7 @@ local function BuildWindow()
 	hint:SetJustifyH("CENTER")
 	hint:SetText("Click: next   Shift-click: whole row   Right-click: previous")
 
-	Skin("window", frame, close)
+	Skin("window", frame, close, title)
 end
 
 ---------------------------------------------------------------------------

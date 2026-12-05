@@ -21,7 +21,7 @@ A lightweight buff-assignment and one-button buffing addon for World of Warcraft
 - 🤝 **PallyPower bridge** — shares the paladin grid with PallyPower users, in both directions
 - 🧪 **Reagent-aware** — casts greater blessings when reagents are available, falls back to the single-target version when they're not
 - ⏱️ **Fresh-buff awareness** — buffs with less than 60 seconds remaining count as missing, so you rebuff ahead of the fall-off
-- 🎨 **ElvUI compatible** — optional skin restyles the window, cells, and buttons (no hard dependency)
+- 🎨 **Native look, ElvUI compatible** — character-window borders and action-bar slots by default; ElvUI's skin when it is installed (no hard dependency)
 
 ## Installation
 
