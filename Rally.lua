@@ -158,13 +158,26 @@ local function SetShown(obj, shown)
 	if shown then obj:Show() else obj:Hide() end
 end
 
+-- Unit lists are built once per group size and shared: callers only read them,
+-- so the per-second scans allocate no tables or "raidN" strings.
+local raidLists, partyLists = {}, {}
 local function Units()
-	local t, n = {}, GetNumRaidMembers()
+	local n = GetNumRaidMembers()
 	if n > 0 then
-		for i = 1, n do t[#t + 1] = "raid" .. i end
-	else
-		t[1] = "player"
-		for i = 1, GetNumPartyMembers() do t[#t + 1] = "party" .. i end
+		local t = raidLists[n]
+		if not t then
+			t = {}
+			for i = 1, n do t[i] = "raid" .. i end
+			raidLists[n] = t
+		end
+		return t
+	end
+	n = GetNumPartyMembers()
+	local t = partyLists[n]
+	if not t then
+		t = { "player" }
+		for i = 1, n do t[i + 1] = "party" .. i end
+		partyLists[n] = t
 	end
 	return t
 end
@@ -621,14 +634,17 @@ local lowestLeft, lowestDur -- least time left on any of my buffs among the raid
 local people = {} -- scanned raiders for the button tooltip: name, class, least time left on my buffs, missing
 local seenPeople, personPool = {}, {} -- reused between scans to avoid per-second garbage
 
+local byName, byClass = {}, {} -- reused between scans (wiped / emptied each time)
+
 local function Scan()
 	lowestLeft, lowestDur = nil, nil
+	wipe(byName)
 	wipe(people)
 	wipe(seenPeople)
 	if debugOn then return FakeScan() end
 	local list, cast = {}, nil
 	if UnitIsDeadOrGhost("player") then return list end
-	local units, byName = Units(), {}
+	local units = Units()
 	local size = #units
 	local rezKey = REZ[MY_CLASS]
 	if rezKey and not InCombatLockdown() and Known(BUFFS[rezKey].spell) then
@@ -639,12 +655,13 @@ local function Scan()
 	if not row then return list end
 	-- with nobody missing: the buff with the least time left, to be recast
 	local reLeft, reKey, reSpell, reUnit, reTarget
-	local byClass -- units grouped by class, built on first use and shared by all buffs
+	local grouped -- byClass is filled on first use and shared by all buffs
 	for _, class in ipairs(CLASSES) do
 		local opt = row[class] and ASSIGN[row[class]]
 		if opt then
-			if not byClass then
-				byClass = {}
+			if not grouped then
+				grouped = true
+				for _, bucket in pairs(byClass) do wipe(bucket) end
 				for _, u in ipairs(units) do
 					local _, uclass = UnitClass(u)
 					if uclass then
@@ -658,7 +675,7 @@ local function Scan()
 			for _, bkey in ipairs(opt.buffs) do
 				local buff = BUFFS[bkey]
 				local spell, lesser
-				if members and not SkipBuff(bkey, size) then spell, lesser = PickSpell(buff) end
+				if members and #members > 0 and not SkipBuff(bkey, size) then spell, lesser = PickSpell(buff) end
 				-- the lesser version of a self buff is single-target
 				local onSelf = buff.self and not lesser
 				if spell then
@@ -1104,7 +1121,8 @@ driver:SetScript("OnEvent", function(_, event, unit)
 		BuildButton()
 		UpdateButton()
 		LogLoad("/rally to assign buffs.")
-	elseif event:find("^UNIT_SPELLCAST") then
+	elseif event ~= "PLAYER_REGEN_DISABLED" and event ~= "PLAYER_REGEN_ENABLED" then
+		-- UNIT_SPELLCAST_* fires for every unit in the raid: bail on the cheap checks first
 		if unit == "player" and lastTarget then
 			if event ~= "UNIT_SPELLCAST_SUCCEEDED" then
 				skipUntil[lastTarget] = GetTime() + SKIP_FOR
