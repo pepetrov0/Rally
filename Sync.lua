@@ -252,13 +252,15 @@ end
 ---------------------------------------------------------------------------
 
 -- spells in blessing-id order; a nil slot is sent as "nn" (can't cast it)
-local SKILL_SPELLS = {
-	wotlk   = { "Blessing of Wisdom", "Blessing of Might", "Blessing of Kings", "Blessing of Sanctuary" },
-	classic = { "Blessing of Wisdom", "Blessing of Might", "Blessing of Kings", "Blessing of Salvation", "Blessing of Light", "Blessing of Sanctuary" },
+local SKILL_SPELLS = { -- spell ids; false: no such blessing on this client
+	wotlk   = { 19742, 19740, 20217, 20911 },
+	classic = { 19742, 19740, 20217, false, false, 20911 },
 }
 local SYMBOL_OF_KINGS = 21177
 
-local function SpellRank(name)
+local function SpellRank(id)
+	local name = id and GetSpellInfo(id)
+	if not name then return nil end
 	local ok, rank = GetSpellInfo(name)
 	if not ok then return nil end
 	return math.min(tonumber((rank or ""):match("(%d+)")) or 1, 9) -- one digit on the wire

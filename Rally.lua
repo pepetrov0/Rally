@@ -5,6 +5,8 @@
      addon messages (Sync.lua owns all message traffic, incl. PallyPower).
      One button casts the next buff that is missing
      (greater buffs, falling back to lesser buffs when out of reagents).
+     In groups of 10 or fewer it then uses scrolls from the bags on anyone
+     lacking the equivalent buff.
      /rally        toggle the assignment window
      /rally auto   auto-assign everyone
      /rally reset  clear all assignments
@@ -35,40 +37,80 @@ local function LogLoad(hint) Log("v" .. ADDON_VERSION .. " loaded." .. (hint and
 ---------------------------------------------------------------------------
 -- Data
 ---------------------------------------------------------------------------
+-- Spells are given by id (rank 1); the localized names the API wants are looked
+-- up once below, so nothing here depends on the client language.
 -- spell  = greater/group version (needs reagents)
 -- lesser = single-target fallback, used when reagents are missing
 -- self   = true: cast on yourself (shouts, horn); others need a target
 -- reach  = how far a self buff spreads from you (it hits the group around
 --          the caster, so that radius matters, not the cast range)
+-- classes = who gains anything from it, however little (nil: everyone); others
+--          are never listed or buffed with it. By class only, so hybrids get
+--          what any of their specs uses.
+local function Set(words)
+	local set = {}
+	for word in words:gmatch("%u+") do set[word] = true end
+	return set
+end
+local MANA = Set("PALADIN HUNTER PRIEST SHAMAN MAGE WARLOCK DRUID")
+local PHYSICAL = Set("WARRIOR PALADIN HUNTER ROGUE DEATHKNIGHT SHAMAN DRUID") -- attack power, agility
 local BUFFS = {
-	KINGS   = { label = "Kings",  spell = "Greater Blessing of Kings",     lesser = "Blessing of Kings",     auras = { "Blessing of Kings", "Greater Blessing of Kings" } },
-	MIGHT   = { label = "Might",  spell = "Greater Blessing of Might",     lesser = "Blessing of Might",     auras = { "Blessing of Might", "Greater Blessing of Might" } },
-	WISDOM  = { label = "Wisdom", spell = "Greater Blessing of Wisdom",    lesser = "Blessing of Wisdom",    auras = { "Blessing of Wisdom", "Greater Blessing of Wisdom" } },
-	SANC    = { label = "Sanct",  spell = "Greater Blessing of Sanctuary", lesser = "Blessing of Sanctuary", auras = { "Blessing of Sanctuary", "Greater Blessing of Sanctuary" } },
-	FORT    = { label = "Fort",   spell = "Prayer of Fortitude",           lesser = "Power Word: Fortitude", auras = { "Power Word: Fortitude", "Prayer of Fortitude" }, self = true, reach = 30 },
-	SPIRIT  = { label = "Spirit", spell = "Prayer of Spirit",              lesser = "Divine Spirit",         auras = { "Divine Spirit", "Prayer of Spirit" }, self = true, reach = 30 },
-	SHADOW  = { label = "ShadP",  spell = "Prayer of Shadow Protection",   lesser = "Shadow Protection",     auras = { "Shadow Protection", "Prayer of Shadow Protection" }, self = true, reach = 30 },
-	MARK    = { label = "Wild",   spell = "Gift of the Wild",              lesser = "Mark of the Wild",      auras = { "Mark of the Wild", "Gift of the Wild" }, self = true, reach = 30 },
-	THORNS  = { label = "Thorns", spell = "Thorns",                        auras = { "Thorns" } },
-	AI      = { label = "Int",    spell = "Arcane Brilliance",             lesser = "Arcane Intellect",      auras = { "Arcane Intellect", "Arcane Brilliance" }, self = true, reach = 30 },
-	BSHOUT  = { label = "BShout", spell = "Battle Shout",                  auras = { "Battle Shout" }, self = true, reach = 100 },
-	CSHOUT  = { label = "CShout", spell = "Commanding Shout",              auras = { "Commanding Shout" }, self = true, reach = 30 },
-	HORN    = { label = "Horn",   spell = "Horn of Winter",                auras = { "Horn of Winter" }, self = true, reach = 30 },
+	KINGS   = { label = "Kings",  spell = 25898, lesser = 20217 },
+	MIGHT   = { label = "Might",  spell = 25782, lesser = 19740, classes = PHYSICAL },
+	WISDOM  = { label = "Wisdom", spell = 25894, lesser = 19742, classes = MANA },
+	SANC    = { label = "Sanct",  spell = 25899, lesser = 20911 },
+	FORT    = { label = "Fort",   spell = 21562, lesser = 1243, self = true, reach = 30 },
+	SPIRIT  = { label = "Spirit", spell = 27681, lesser = 14752, self = true, reach = 30, classes = MANA },
+	SHADOW  = { label = "ShadP",  spell = 27683, lesser = 976, self = true, reach = 30 },
+	MARK    = { label = "Wild",   spell = 21849, lesser = 1126, self = true, reach = 30 },
+	THORNS  = { label = "Thorns", spell = 467 },
+	AI      = { label = "Int",    spell = 23028, lesser = 1459, self = true, reach = 30, classes = MANA },
+	BSHOUT  = { label = "BShout", spell = 6673, self = true, reach = 100, classes = PHYSICAL },
+	CSHOUT  = { label = "CShout", spell = 469, self = true, reach = 30 },
+	HORN    = { label = "Horn",   spell = 57330, self = true, reach = 30, classes = PHYSICAL },
 	-- resurrections: not assignable, only used for the dead check
-	REZ_PALADIN = { label = "Redemption",     spell = "Redemption",     auras = {} },
-	REZ_PRIEST  = { label = "Resurrection",   spell = "Resurrection",   auras = {} },
-	REZ_SHAMAN  = { label = "Ancestral Spirit", spell = "Ancestral Spirit", auras = {} },
-	REZ_DRUID   = { label = "Revive",         spell = "Revive",         auras = {} },
+	REZ_PALADIN = { label = "Redemption",       spell = 7328 },
+	REZ_PRIEST  = { label = "Resurrection",     spell = 2006 },
+	REZ_SHAMAN  = { label = "Ancestral Spirit", spell = 2008 },
+	REZ_DRUID   = { label = "Revive",           spell = 50769 },
 }
+for _, buff in pairs(BUFFS) do
+	buff.id = buff.spell
+	buff.spell = GetSpellInfo(buff.id)
+	buff.lesser = buff.lesser and GetSpellInfo(buff.lesser)
+	buff.auras = buff.lesser and { buff.lesser, buff.spell } or { buff.spell }
+end
 
--- spell ids, only used to look up icons (works even if the spell isn't known)
-local SPELL_IDS = {
-	KINGS = 25898, MIGHT = 25782, WISDOM = 25894, SANC = 25899,
-	FORT = 21562, SPIRIT = 27681, SHADOW = 27683,
-	MARK = 21849, THORNS = 467, AI = 23028,
-	BSHOUT = 6673, CSHOUT = 469, HORN = 57330,
-	REZ_PALADIN = 7328, REZ_PRIEST = 2006, REZ_SHAMAN = 2008, REZ_DRUID = 50769,
+-- Scrolls: item ids from rank 1 up, the scroll's own aura, then the class buffs
+-- it does not stack with (Dalaran Intellect/Brilliance, Fel Intelligence,
+-- Strength of Earth, Devotion Aura and the buffs above).
+local SCROLLS = {
+	{ key = "SCROLL_STAMINA",    items = { 1180, 1711, 4422, 10307, 27502, 33461, 37093, 37094 }, auras = { 8099, 1243, 21562 } },
+	{ key = "SCROLL_INTELLECT",  items = { 955, 2290, 4419, 10308, 27499, 33458, 37091, 37092 }, auras = { 8096, 1459, 23028, 61024, 61316, 54424 },
+		classes = MANA },
+	{ key = "SCROLL_SPIRIT",     items = { 1181, 1712, 4424, 10306, 27501, 33460, 37097, 37098 }, auras = { 8112, 14752, 27681, 54424 },
+		classes = MANA },
+	{ key = "SCROLL_STRENGTH",   items = { 954, 2289, 4426, 10310, 27503, 33462, 43465, 43466 }, auras = { 8118, 57330, 58646 },
+		classes = PHYSICAL },
+	{ key = "SCROLL_AGILITY",    items = { 3012, 1477, 4425, 10309, 27498, 33457, 43463, 43464 }, auras = { 8115, 57330, 58646 },
+		classes = PHYSICAL },
+	{ key = "SCROLL_PROTECTION", items = { 3013, 1478, 4421, 10305, 27500, 33459, 43467, 43468 }, auras = { 8091, 1126, 21849, 465 } },
 }
+local SCROLL_ITEMS = {} -- item id -> its scroll, rank and item string
+local scrollHeld = {} -- scroll key -> name -> time: just clicked, the aura may not show yet
+for _, scroll in ipairs(SCROLLS) do
+	local auras = {}
+	for i, id in ipairs(scroll.auras) do auras[i] = GetSpellInfo(id) end
+	assert(not BUFFS[scroll.key], scroll.key) -- a scroll must not overwrite a buff
+	BUFFS[scroll.key] = { auras = auras, classes = scroll.classes } -- icon comes from the bag item
+	scrollHeld[scroll.key] = {}
+	for rank, id in ipairs(scroll.items) do SCROLL_ITEMS[id] = { scroll = scroll, rank = rank, item = "item:" .. id } end
+end
+
+local function Benefits(key, class)
+	local classes = BUFFS[key].classes
+	return not classes or classes[class]
+end
 
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ICON_CROP = { 0.07, 0.93, 0.07, 0.93 }
@@ -76,7 +118,7 @@ local ICON_CROP = { 0.07, 0.93, 0.07, 0.93 }
 local function BuffIcon(key)
 	local buff = BUFFS[key]
 	if not buff.icon then
-		buff.icon = select(3, GetSpellInfo(buff.spell)) or select(3, GetSpellInfo(SPELL_IDS[key]))
+		buff.icon = select(3, GetSpellInfo(buff.id)) -- by id: works even if the spell isn't known
 	end
 	return buff.icon or FALLBACK_ICON
 end
@@ -627,7 +669,9 @@ local function ScanDead(units, key)
 end
 
 local THORNS_MAX = 10 -- Thorns is only worth casting in groups this small
-local function SkipBuff(bkey, size) return bkey == "THORNS" and size > THORNS_MAX end
+local function SkipBuff(bkey, class, size)
+	return not Benefits(bkey, class) or (bkey == "THORNS" and size > THORNS_MAX)
+end
 
 local lowestLeft, lowestDur -- least time left on any of my buffs among the raiders scanned, and that buff's full duration
 
@@ -635,6 +679,84 @@ local people = {} -- scanned raiders for the button tooltip: name, class, least 
 local seenPeople, personPool = {}, {} -- reused between scans to avoid per-second garbage
 
 local byName, byClass = {}, {} -- reused between scans (wiped / emptied each time)
+local NO_ROW = {} -- read only
+
+-- the tooltip entry of a scanned raider, made on first use
+local function Person(name, class)
+	local p = seenPeople[name]
+	if not p then
+		local n = #people + 1
+		p = personPool[n]
+		if p then wipe(p) else p = {}; personPool[n] = p end
+		p.name, p.class = name, class
+		seenPeople[name] = p
+		people[n] = p
+	end
+	return p
+end
+
+local SCROLL_MAX = 10 -- scrolls are only spent in groups this small
+local bagsDirty = true -- rescan only after the bags or my level change
+local bagScrolls, bagRank = {}, {} -- scroll key -> item, rank of the best one carried
+
+local function ScanBags()
+	bagsDirty = false
+	wipe(bagScrolls)
+	wipe(bagRank)
+	for bag = 0, 4 do
+		for slot = 1, GetContainerNumSlots(bag) do
+			local id = GetContainerItemID(bag, slot)
+			local found = id and SCROLL_ITEMS[id]
+			if found then
+				local key = found.scroll.key
+				local _, _, _, _, minLevel, _, _, _, _, icon = GetItemInfo(id)
+				if not minLevel then bagsDirty = true -- item not cached yet: look again
+				elseif minLevel <= UnitLevel("player") and found.rank > (bagRank[key] or 0) then
+					bagScrolls[key], bagRank[key], BUFFS[key].icon = found.item, found.rank, icon
+				end
+			end
+		end
+	end
+end
+
+local function ScrollInRange(item, unit)
+	if UnitIsUnit(unit, "player") then return true end
+	local r = IsItemInRange(item, unit)
+	if r == nil then return InRange(unit, 30) end
+	return r == 1
+end
+
+-- once my class buffs are all up: who lacks a buff a carried scroll can give
+local function ScanScrolls(units, list)
+	if bagsDirty then ScanBags() end
+	if not next(bagScrolls) then return end
+	local now = GetTime()
+	for _, u in ipairs(units) do
+		if UnitIsConnected(u) and UnitIsVisible(u) and not UnitIsDeadOrGhost(u) then
+			local name, entry = UnitName(u), nil
+			local _, class = UnitClass(u)
+			for _, s in ipairs(SCROLLS) do
+				local key = s.key
+				local item = bagScrolls[key]
+				if item and Benefits(key, class) and (scrollHeld[key][name] or 0) < now and ScrollInRange(item, u) then
+					local has, left = HasBuff(u, BUFFS[key])
+					if not has and not left then -- an expiring class buff still blocks the scroll
+						if not entry then
+							entry = { name = name, class = class, buffs = {},
+								castIt = { key = key, item = item, unit = u, target = name } }
+							byName[name] = entry
+							list[#list + 1] = entry
+							-- the hover list must show the scroll, not a class buff's timer
+							local p = Person(name, class)
+							p.missing, p.key = true, key
+						end
+						entry.buffs[#entry.buffs + 1] = key
+					end
+				end
+			end
+		end
+	end
+end
 
 local function Scan()
 	lowestLeft, lowestDur = nil, nil
@@ -651,8 +773,7 @@ local function Scan()
 		local dead, rez = ScanDead(units, rezKey)
 		if #dead > 0 then return dead, rez, true end
 	end
-	local row = MyRow()
-	if not row then return list end
+	local row = MyRow() or NO_ROW -- classes without buffs go straight to scrolls
 	-- with nobody missing: the buff with the least time left, to be recast
 	local reLeft, reKey, reSpell, reUnit, reTarget
 	local grouped -- byClass is filled on first use and shared by all buffs
@@ -675,7 +796,7 @@ local function Scan()
 			for _, bkey in ipairs(opt.buffs) do
 				local buff = BUFFS[bkey]
 				local spell, lesser
-				if members and #members > 0 and not SkipBuff(bkey, size) then spell, lesser = PickSpell(buff) end
+				if members and #members > 0 and not SkipBuff(bkey, class, size) then spell, lesser = PickSpell(buff) end
 				-- the lesser version of a self buff is single-target
 				local onSelf = buff.self and not lesser
 				if spell then
@@ -684,15 +805,7 @@ local function Scan()
 					local range = onSelf and buff.reach or SpellRange(spell)
 					for _, u in ipairs(members) do
 						local pname = UnitName(u)
-						local p = seenPeople[pname]
-						if not p then
-							local n = #people + 1
-							p = personPool[n]
-							if p then wipe(p) else p = {}; personPool[n] = p end
-							p.name, p.class = pname, class
-							seenPeople[pname] = p
-							people[n] = p
-						end
+						local p = Person(pname, class)
 						local usable = false
 						if not UnitIsConnected(u) then p.off = true
 						elseif UnitIsDeadOrGhost(u) then p.dead = true
@@ -731,6 +844,7 @@ local function Scan()
 			end
 		end
 	end
+	if #list == 0 and size <= SCROLL_MAX and not InCombatLockdown() then ScanScrolls(units, list) end
 	local confirmed, time = {}, GetTime()
 	for name in pairs(seenMissing) do if not byName[name] then seenMissing[name] = nil end end
 	for _, e in ipairs(list) do
@@ -810,7 +924,7 @@ local function ArmPaladin(row)
 		local opt = row[class] and ASSIGN[row[class]]
 		local buff = opt and BUFFS[opt.buffs[1]]
 		local spell = buff and PickSpell(buff)
-		if spell and spell == buff.spell then
+		if spell and spell == buff.spell and Benefits(opt.buffs[1], class) then
 			local range = SpellRange(spell)
 			for _, u in ipairs(units) do
 				local _, uclass = UnitClass(u)
@@ -846,11 +960,16 @@ local function ArmCombat()
 	if not row or UnitIsDeadOrGhost("player") then return false end
 	if MY_CLASS == "PALADIN" then return ArmPaladin(row) end
 	local spells, seen, reagent, needs, keyOf = {}, {}, 0, {}, {}
+	local present = {}
+	for _, u in ipairs(Units()) do
+		local _, uclass = UnitClass(u)
+		if uclass then present[uclass] = true end
+	end
 	for _, class in ipairs(CLASSES) do
 		local opt = row[class] and ASSIGN[row[class]]
 		for _, bkey in ipairs(opt and opt.buffs or {}) do
 			local buff = BUFFS[bkey]
-			if not seen[bkey] and buff.self then
+			if not seen[bkey] and buff.self and present[class] and Benefits(bkey, class) then
 				seen[bkey] = true
 				-- a reagent buff needs the group version known; the reagents are
 				-- checked below, otherwise it waits for out of combat
@@ -929,6 +1048,22 @@ local function ShowButtonTip(self)
 	GameTooltip:Show()
 end
 
+-- point the button at a cast (nil = nothing) and show its icon; out of combat only
+local function Aim(cast)
+	btn:SetAttribute("type", cast and cast.item and "item" or "spell")
+	btn:SetAttribute("item", cast and cast.item)
+	btn:SetAttribute("spell", cast and cast.spell)
+	btn:SetAttribute("unit", cast and cast.unit)
+	btn.scroll = cast and cast.item and cast or nil
+	if cast then
+		btn.target, btn.rez = cast.target, cast.rez
+		btn.icon:SetTexture(BuffIcon(cast.key))
+		btn.iconFrame:Show()
+	else
+		btn.iconFrame:Hide()
+	end
+end
+
 local function UpdateButton()
 	if not btn then return end
 	local list, cast, dead = Scan()
@@ -968,21 +1103,13 @@ local function UpdateButton()
 	end
 	btn:Show() -- always visible; the text states how much is missing
 	btn:Enable()
+	-- with nobody missing, cast is the refresh of the buff that runs out first; with
+	-- people missing it is nil when none can be cast right now (e.g. out of range)
+	Aim(cast)
 	if #list == 0 then -- everybody is buffed
 		flashStart = nil -- fresh 60s the next time buffs go missing
 		btn:SetText("All good.")
 		btn.flash:Hide()
-		if cast then -- nothing missing: a click refreshes the buff that runs out first
-			btn:SetAttribute("spell", cast.spell)
-			btn:SetAttribute("unit", cast.unit)
-			btn.target, btn.rez = cast.target, nil
-			btn.icon:SetTexture(BuffIcon(cast.key))
-			btn.iconFrame:Show()
-		else
-			btn:SetAttribute("spell", nil)
-			btn:SetAttribute("unit", nil)
-			btn.iconFrame:Hide()
-		end
 		return
 	end
 	local missing = 0
@@ -990,17 +1117,6 @@ local function UpdateButton()
 	btn:SetText(missing .. (dead and " dead!" or " missing!"))
 	flashStart = flashStart or GetTime()
 	if GetTime() - flashStart < 60 then btn.flash:Show() else btn.flash:Hide() end -- a minute of being ignored: stop
-	if cast then
-		btn:SetAttribute("spell", cast.spell)
-		btn:SetAttribute("unit", cast.unit)
-		btn.target, btn.rez = cast.target, cast.rez
-		btn.icon:SetTexture(BuffIcon(cast.key))
-		btn.iconFrame:Show()
-	else -- people are missing buffs, but none can be cast right now (e.g. out of range)
-		btn:SetAttribute("spell", nil)
-		btn:SetAttribute("unit", nil)
-		btn.iconFrame:Hide()
-	end
 end
 
 local function BuildList()
@@ -1081,6 +1197,11 @@ local function BuildButton()
 		lastRez = btn.rez
 	end)
 	btn:HookScript("OnClick", function(_, button)
+		-- don't offer the same scroll again (and waste it) before the aura shows up
+		if button == "LeftButton" and btn.scroll and not InCombatLockdown() then
+			scrollHeld[btn.scroll.key][btn.scroll.target] = GetTime() + 3
+			UpdateButton()
+		end
 		if button == "RightButton" then
 			if frame:IsShown() then frame:Hide() else frame:Show() end
 		end
@@ -1106,6 +1227,8 @@ driver:SetScript("OnUpdate", function(_, elapsed)
 end)
 
 driver:RegisterEvent("PLAYER_LOGIN")
+driver:RegisterEvent("BAG_UPDATE")
+driver:RegisterEvent("PLAYER_LEVEL_UP")
 driver:RegisterEvent("PLAYER_REGEN_DISABLED")
 driver:RegisterEvent("PLAYER_REGEN_ENABLED")
 driver:RegisterEvent("UNIT_SPELLCAST_FAILED")
@@ -1116,11 +1239,14 @@ driver:SetScript("OnEvent", function(_, event, unit)
 	if event == "PLAYER_LOGIN" then
 		RallyDB = RallyDB or {}
 		RallyDB.assign = RallyDB.assign or {}
+		RallyDB.ids = nil -- leftover of the temporary id export
 		assigns = RallyDB.assign
 		BuildWindow()
 		BuildButton()
 		UpdateButton()
 		LogLoad("/rally to assign buffs.")
+	elseif event == "BAG_UPDATE" or event == "PLAYER_LEVEL_UP" then
+		bagsDirty = true -- read at the next scan: UnitLevel still lags during the event
 	elseif event ~= "PLAYER_REGEN_DISABLED" and event ~= "PLAYER_REGEN_ENABLED" then
 		-- UNIT_SPELLCAST_* fires for every unit in the raid: bail on the cheap checks first
 		if unit == "player" and lastTarget then
