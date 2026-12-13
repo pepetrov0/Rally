@@ -538,7 +538,7 @@ end
 ---------------------------------------------------------------------------
 -- Cast button: casts the next missing assigned buff
 ---------------------------------------------------------------------------
-local btn, flashStart
+local btn
 
 local function FormatLeft(t)
 	if t >= 3600 then return math.floor(t / 3600 + 0.5) .. "h" end
@@ -1104,8 +1104,6 @@ local function UpdateButton()
 	if inCombat then -- the button only casts what ArmCombat armed, so say so
 		btn:SetText("In combat!")
 		btn.iconFrame:Hide()
-		btn.flash:Hide()
-		flashStart = nil -- combat pauses/resets the 60s
 		return
 	end
 	btn:Show() -- always visible; the text states how much is missing
@@ -1114,16 +1112,12 @@ local function UpdateButton()
 	-- people missing it is nil when none can be cast right now (e.g. out of range)
 	Aim(cast)
 	if #list == 0 then -- everybody is buffed
-		flashStart = nil -- fresh 60s the next time buffs go missing
 		btn:SetText("All good.")
-		btn.flash:Hide()
 		return
 	end
 	local missing = 0
 	for _, e in ipairs(list) do missing = missing + #e.buffs end
 	btn:SetText(missing .. (dead and " dead!" or " missing!"))
-	flashStart = flashStart or GetTime()
-	if GetTime() - flashStart < 60 then btn.flash:Show() else btn.flash:Hide() end -- a minute of being ignored: stop
 end
 
 local function BuildList()
@@ -1166,17 +1160,6 @@ local function BuildButton()
 	btn.left = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	btn.left:SetPoint("RIGHT", -8, 0)
 
-	-- white flash while buffs are missing (3.3.5 has no animation API)
-	btn.flash = CreateFrame("Frame", nil, btn)
-	btn.flash:SetAllPoints()
-	local ftex = btn.flash:CreateTexture(nil, "OVERLAY")
-	ftex:SetAllPoints()
-	ftex:SetTexture("Interface\\Buttons\\WHITE8X8")
-	ftex:SetBlendMode("ADD")
-	btn.flash:SetScript("OnUpdate", function(self)
-		self:SetAlpha((0.5 + 0.5 * math.sin(GetTime() * math.pi)) * 0.45)
-	end)
-	btn.flash:Hide()
 	-- in combat an armed paladin button steps through its representatives: this
 	-- runs in the secure environment before each click casts
 	local header = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")

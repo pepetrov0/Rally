@@ -86,7 +86,7 @@ function Rally.Skin(kind, a, b, c)
 			insets = { left = 4, right = 4, top = 4, bottom = 4 },
 		})
 		a:SetBackdropColor(0.25, 0.03, 0.03, 0.95)
-		-- keep the highlight and the flash inside the border
+		-- keep the highlight inside the border
 		local function Inside(region)
 			region:ClearAllPoints()
 			region:SetPoint("TOPLEFT", a, "TOPLEFT", 4, -4)
@@ -94,7 +94,6 @@ function Rally.Skin(kind, a, b, c)
 		end
 		a:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 		Inside(a:GetHighlightTexture())
-		Inside(a.flash)
 		-- smaller icon, so its slot border clears the button's border
 		a.iconFrame:SetWidth(22)
 		a.iconFrame:SetHeight(22)
