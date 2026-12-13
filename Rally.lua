@@ -5,8 +5,8 @@
      addon messages (Sync.lua owns all message traffic, incl. PallyPower).
      One button casts the next buff that is missing
      (greater buffs, falling back to lesser buffs when out of reagents).
-     In groups of 10 or fewer it then uses scrolls from the bags on anyone
-     lacking the equivalent buff.
+     It then uses drums and runescrolls (any group) and scrolls (10 or fewer)
+     from the bags when someone lacks the equivalent buff.
      /rally        toggle the assignment window
      /rally auto   auto-assign everyone
      /rally reset  clear all assignments
@@ -84,8 +84,13 @@ end
 -- Scrolls: item ids from rank 1 up, the scroll's own aura, then the class buffs
 -- it does not stack with (Dalaran Intellect/Brilliance, Fel Intelligence,
 -- Strength of Earth, Devotion Aura and the buffs above).
+-- group = true: drums and runescrolls, one use covers the whole group (first in
+-- the list, so each raider is checked for them first).
 local SCROLLS = {
-	{ key = "SCROLL_STAMINA",    items = { 1180, 1711, 4422, 10307, 27502, 33461, 37093, 37094 }, auras = { 8099, 1243, 21562 } },
+	{ key = "DRUM_KINGS",  group = true, items = { 49633 }, auras = { 69378, 20217, 25898 } },
+	{ key = "DRUM_WILD",   group = true, items = { 49634 }, auras = { 69381, 1126, 21849 } },
+	{ key = "RUNE_FORT",   group = true, items = { 49632 }, auras = { 69377, 69385, 1243, 21562 } },
+	{ key = "SCROLL_STAMINA",    items = { 1180, 1711, 4422, 10307, 27502, 33461, 37093, 37094 }, auras = { 8099, 1243, 21562, 69377, 69385 } },
 	{ key = "SCROLL_INTELLECT",  items = { 955, 2290, 4419, 10308, 27499, 33458, 37091, 37092 }, auras = { 8096, 1459, 23028, 61024, 61316, 54424 },
 		classes = MANA },
 	{ key = "SCROLL_SPIRIT",     items = { 1181, 1712, 4424, 10306, 27501, 33460, 37097, 37098 }, auras = { 8112, 14752, 27681, 54424 },
@@ -94,13 +99,13 @@ local SCROLLS = {
 		classes = PHYSICAL },
 	{ key = "SCROLL_AGILITY",    items = { 3012, 1477, 4425, 10309, 27498, 33457, 43463, 43464 }, auras = { 8115, 57330, 58646 },
 		classes = PHYSICAL },
-	{ key = "SCROLL_PROTECTION", items = { 3013, 1478, 4421, 10305, 27500, 33459, 43467, 43468 }, auras = { 8091, 1126, 21849, 465 } },
+	{ key = "SCROLL_PROTECTION", items = { 3013, 1478, 4421, 10305, 27500, 33459, 43467, 43468 }, auras = { 8091, 1126, 21849, 465, 69381 } },
 }
 local SCROLL_ITEMS = {} -- item id -> its scroll, rank and item string
 local scrollHeld = {} -- scroll key -> name -> time: just clicked, the aura may not show yet
 for _, scroll in ipairs(SCROLLS) do
 	local auras = {}
-	for i, id in ipairs(scroll.auras) do auras[i] = GetSpellInfo(id) end
+	for _, id in ipairs(scroll.auras) do auras[#auras + 1] = GetSpellInfo(id) end -- no holes
 	assert(not BUFFS[scroll.key], scroll.key) -- a scroll must not overwrite a buff
 	BUFFS[scroll.key] = { auras = auras, classes = scroll.classes } -- icon comes from the bag item
 	scrollHeld[scroll.key] = {}
@@ -695,7 +700,7 @@ local function Person(name, class)
 	return p
 end
 
-local SCROLL_MAX = 10 -- scrolls are only spent in groups this small
+local SCROLL_MAX = 10 -- single-target scrolls are only spent in groups this small
 local bagsDirty = true -- rescan only after the bags or my level change
 local bagScrolls, bagRank = {}, {} -- scroll key -> item, rank of the best one carried
 
@@ -727,7 +732,7 @@ local function ScrollInRange(item, unit)
 end
 
 -- once my class buffs are all up: who lacks a buff a carried scroll can give
-local function ScanScrolls(units, list)
+local function ScanScrolls(units, list, small)
 	if bagsDirty then ScanBags() end
 	if not next(bagScrolls) then return end
 	local now = GetTime()
@@ -738,12 +743,14 @@ local function ScanScrolls(units, list)
 			for _, s in ipairs(SCROLLS) do
 				local key = s.key
 				local item = bagScrolls[key]
-				if item and Benefits(key, class) and (scrollHeld[key][name] or 0) < now and ScrollInRange(item, u) then
+				local hold = s.group and ME or name -- whose click hold applies
+				if item and (small or s.group) and Benefits(key, class) and (scrollHeld[key][hold] or 0) < now and ScrollInRange(item, u) then
 					local has, left = HasBuff(u, BUFFS[key])
 					if not has and not left then -- an expiring class buff still blocks the scroll
 						if not entry then
 							entry = { name = name, class = class, buffs = {},
-								castIt = { key = key, item = item, unit = u, target = name } }
+								castIt = { key = key, item = item, hold = hold,
+									unit = s.group and "player" or u, target = not s.group and name or nil } }
 							byName[name] = entry
 							list[#list + 1] = entry
 							-- the hover list must show the scroll, not a class buff's timer
@@ -844,7 +851,7 @@ local function Scan()
 			end
 		end
 	end
-	if #list == 0 and size <= SCROLL_MAX and not InCombatLockdown() then ScanScrolls(units, list) end
+	if #list == 0 and not InCombatLockdown() then ScanScrolls(units, list, size <= SCROLL_MAX) end
 	local confirmed, time = {}, GetTime()
 	for name in pairs(seenMissing) do if not byName[name] then seenMissing[name] = nil end end
 	for _, e in ipairs(list) do
@@ -1199,7 +1206,7 @@ local function BuildButton()
 	btn:HookScript("OnClick", function(_, button)
 		-- don't offer the same scroll again (and waste it) before the aura shows up
 		if button == "LeftButton" and btn.scroll and not InCombatLockdown() then
-			scrollHeld[btn.scroll.key][btn.scroll.target] = GetTime() + 3
+			scrollHeld[btn.scroll.key][btn.scroll.hold] = GetTime() + 3
 			UpdateButton()
 		end
 		if button == "RightButton" then

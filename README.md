@@ -14,7 +14,7 @@ A lightweight buff-assignment and one-button buffing addon for World of Warcraft
 - 🎯 **One-button buffing** — an always-visible button that shows the missing-buff count and casts the next buff; dead, offline and out-of-range raiders are ignored until they qualify again
 - ⏳ **Timer and refresh** — the button shows the lowest time left on your buffs (green, red under 10% of the duration), also in combat; with nobody missing, every click recasts the buff that runs out first
 - 👥 **Raider list on hover** — hovering the button lists everyone scanned with a timer on the right, or `missing`, `DEAD`, `OFF`, `OOR`
-- 📜 **Scrolls** — in groups of 10 or fewer, once your class buffs are up, the button uses the scrolls in your bags on anyone in range who lacks the equivalent buff
+- 📜 **Scrolls, drums, runescrolls** — once your class buffs are up, the button uses the ones in your bags when someone in range lacks the equivalent buff (single-target scrolls only in groups of 10 or fewer)
 - ⚰️ **Resurrections first** — paladins, priests, shamans and druids get "N dead!" on the button before any buff; click to resurrect a random dead raider in range, and if the cast fails the next one is tried
 - 📊 **Buff bar** — moved to its own addon, [Kings-n-Things](../KingsNThings), which follows Rally's assignments when both are loaded
 - 🛡️ **Only paladins and warriors need planning** — blessings per target class for paladins, raid-wide shout rows for warriors; druids cast Wild + Thorns on everyone; every other buffer class casts its standard buff automatically
@@ -82,9 +82,9 @@ Paladins get blessing assignments and warriors raid-wide shout assignments throu
 | Warrior | Assigned shout (Battle Shout / Commanding Shout); alternating shouts by raid position until assigned |
 | Death Knight | Horn of Winter |
 
-### Scrolls
+### Scrolls, drums and runescrolls
 
-When none of your class buffs is missing (classes without buffs get here at once), Rally looks for scrolls in your bags and offers one per click, using the highest rank your level allows. It only does this out of combat, in groups of 10 or fewer. Each use consumes a scroll.
+When none of your class buffs is missing (classes without buffs get here at once), Rally looks for scrolls in your bags and offers one per click, using the highest rank your level allows. It only does this out of combat, and uses scrolls only in groups of 10 or fewer. Each use consumes a scroll.
 
 | Scroll of | Used on | Not used on someone who already has |
 |---|---|---|
@@ -96,6 +96,14 @@ When none of your class buffs is missing (classes without buffs get here at once
 | Protection | everyone | Mark / Gift of the Wild, Devotion Aura |
 
 A scroll is also skipped on anyone who already has that scroll's effect.
+
+Drums and runescrolls cover the whole group and are checked first for each raider, in groups of any size:
+
+| Item | Not used for someone who already has |
+|---|---|
+| Drums of Forgotten Kings | Blessing of Kings |
+| Drums of the Wild | Mark / Gift of the Wild |
+| Runescroll of Fortitude | Power Word: Fortitude, Prayer of Fortitude |
 
 A class is only listed for, and buffed with, what it gains from, even when assigned otherwise:
 
