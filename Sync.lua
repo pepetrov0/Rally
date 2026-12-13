@@ -144,6 +144,8 @@ function RequestPresence()
 	Send(RALLY_PREFIX, "Q", ch)
 end
 
+local parts = {} -- reused; always filled to #Rally.CLASSES
+
 -- broadcast one caster's row; Rally.lua calls this after every edit
 function Rally.SendRow(caster)
 	if Rally.DebugOn() then return end -- never broadcast the fake raid
@@ -153,7 +155,6 @@ function Rally.SendRow(caster)
 	-- all "-" would wipe the assignment from every client that does know it
 	local row = t[caster]
 	if not row then return end
-	local parts = {}
 	for i, class in ipairs(Rally.CLASSES) do parts[i] = row[class] or "-" end
 	Send(RALLY_PREFIX, "R;" .. caster .. ";" .. table.concat(parts, ","), ch)
 end
@@ -165,7 +166,7 @@ function Rally.SyncAll()
 	Hello() -- a roster change is when everyone introduces themselves
 	if Rally.IsOfficer() then
 		for _, r in ipairs(Rally.Roster()) do
-			if Rally.GRID[r.class] then Rally.SendRow(r.name) end
+			Rally.SendRow(r.name)
 		end
 	else
 		if Rally.GRID[MY_CLASS] then Rally.SendRow(ME) end
@@ -303,13 +304,10 @@ end
 local function Push(name, row, ch)
 	local k = known[name]
 	if not k then k = {}; known[name] = k end
-	local changed, nChanged, allSame, first = {}, 0, true, nil
+	local nChanged, allSame, first = 0, true, nil
 	for c = 1, #PP_CLASS do
 		local v = row[c] or 0
-		if v ~= (k[c] or 0) then
-			changed[c] = v
-			nChanged = nChanged + 1
-		end
+		if v ~= (k[c] or 0) then nChanged = nChanged + 1 end
 		if c == 1 then first = v elseif v ~= first then allSame = false end
 	end
 	if nChanged == 0 then return end
@@ -317,15 +315,16 @@ local function Push(name, row, ch)
 		Send(PP_PREFIX, "MASSIGN " .. name .. " " .. first, ch)
 	else
 		for c = 1, #PP_CLASS do
-			if changed[c] then Send(PP_PREFIX, "ASSIGN " .. name .. " " .. c .. " " .. changed[c], ch) end
+			local v = row[c] or 0
+			if v ~= (k[c] or 0) then Send(PP_PREFIX, "ASSIGN " .. name .. " " .. c .. " " .. v, ch) end
 		end
 	end
 	for c = 1, #PP_CLASS do k[c] = row[c] or 0 end
 end
 
 hooksecurefunc("SendAddonMessage", function(prefix, msg, ch)
+	if prefix ~= RALLY_PREFIX and prefix ~= PP_PREFIX then return end -- every addon's messages pass here
 	if Rally.DebugOn() or type(msg) ~= "string" then return end
-	if prefix ~= RALLY_PREFIX and prefix ~= PP_PREFIX then return end
 	Dbg(">", prefix, ch, msg)
 	if prefix == PP_PREFIX then
 		-- PallyPower changes its own assignments without hearing its own
@@ -379,7 +378,7 @@ function OnPP(sender, msg, local_)
 		SendSelf()
 	elseif cmd == "SELF" then
 		-- "SELF <skills>@<10 assignment digits, n = none>@..."
-		local _, assign = msg:match("^SELF ([^@]*)@([^@]*)")
+		local assign = msg:match("^SELF [^@]*@([^@]*)")
 		if assign and #assign >= #PP_CLASS then
 			for c = 1, #PP_CLASS do
 				SetCell(sender, c, tonumber(assign:sub(c, c)) or 0)
@@ -426,7 +425,7 @@ events:RegisterEvent("PARTY_MEMBERS_CHANGED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
 	if event == "CHAT_MSG_ADDON" then
-		if Rally.DebugOn() or (a1 ~= RALLY_PREFIX and a1 ~= PP_PREFIX) then return end
+		if (a1 ~= RALLY_PREFIX and a1 ~= PP_PREFIX) or Rally.DebugOn() then return end
 		if not a4 then return end -- no sender: not a player message
 		local newcomer = not present[a4] -- a first message from a player we didn't know
 		present[a4] = true -- whoever talks runs Rally or PallyPower

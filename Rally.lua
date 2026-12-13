@@ -256,12 +256,17 @@ Rally.IsOfficer, Rally.SenderIsOfficer = IsOfficer, SenderIsOfficer -- Sync.lua 
 ---------------------------------------------------------------------------
 -- Debug: fake raid of random classes to preview the window (/rally debug)
 ---------------------------------------------------------------------------
-local debugOn, fakeRoster, fakeDB = false
+local debugOn, fakeRoster = false
 function Rally.DebugOn() return debugOn end -- Sync.lua ignores real traffic in debug
 local SYL_A = { "Al", "Bra", "Cyn", "Drak", "Elu", "Fen", "Grim", "Hal", "Kor", "Lyr", "Mor", "Sel", "Thra", "Vor" }
 local SYL_B = { "ad", "din", "gar", "ion", "ka", "mon", "rus", "sha", "tha", "var", "wyn", "zil" }
 
 local function CanEdit(caster) return debugOn or caster == ME or IsOfficer() end
+
+local function ByClassName(a, b)
+	if a.class ~= b.class then return a.class < b.class end
+	return a.name < b.name
+end
 
 local function MakeFakeRoster()
 	local list, seen = {}, {}
@@ -274,25 +279,24 @@ local function MakeFakeRoster()
 		-- first three slots are paladins so the window always has rows to show
 		list[#list + 1] = { name = name, class = i <= 3 and "PALADIN" or CLASSES[math.random(#CLASSES)] }
 	end
-	table.sort(list, function(a, b)
-		if a.class ~= b.class then return a.class < b.class end
-		return a.name < b.name
-	end)
+	table.sort(list, ByClassName)
 	return list
 end
 
-local function Roster() -- list of buffers currently in the group
-	if debugOn then return fakeRoster end
+local function Roster() -- the paladins and warriors in the group
 	local list = {}
-	for _, u in ipairs(Units()) do
-		local name = UnitName(u)
-		local _, class = UnitClass(u)
-		if name and CASTERS[class] then list[#list + 1] = { name = name, class = class } end
+	if debugOn then
+		for _, r in ipairs(fakeRoster) do
+			if GRID[r.class] then list[#list + 1] = r end
+		end
+		return list -- already sorted
 	end
-	table.sort(list, function(a, b)
-		if a.class ~= b.class then return a.class < b.class end
-		return a.name < b.name
-	end)
+	for _, u in ipairs(Units()) do
+		local _, class = UnitClass(u)
+		local name = GRID[class] and UnitName(u)
+		if name then list[#list + 1] = { name = name, class = class } end
+	end
+	table.sort(list, ByClassName)
 	return list
 end
 
@@ -341,8 +345,10 @@ local function SetCellIcons(cell, key)
 	end
 end
 
+local NO_ROW = {} -- read only
+
 local function ShowCellTooltip(cell, row, class)
-	local key = (assigns[row.caster] or {})[class]
+	local key = (assigns[row.caster] or NO_ROW)[class]
 	GameTooltip:SetOwner(cell, "ANCHOR_RIGHT")
 	GameTooltip:SetText(row.caster .. " > " .. LOCALIZED_CLASS_NAMES_MALE[class])
 	if key then
@@ -355,13 +361,9 @@ local function ShowCellTooltip(cell, row, class)
 	GameTooltip:Show()
 end
 
-local function Cycle(caster, targetClass, dir, wholeRow)
+local function Cycle(caster, casterClass, targetClass, dir, wholeRow)
 	if not CanEdit(caster) then return end
-	local cls
-	for _, r in ipairs(Roster()) do
-		if r.name == caster then cls = r.class end
-	end
-	local list = CASTERS[cls] or CASTERS.PALADIN -- blessings or shouts
+	local list = CASTERS[casterClass] -- blessings or shouts
 	local row = assigns[caster]
 	if not row then row = {}; assigns[caster] = row end
 	local idx = 0
@@ -412,7 +414,7 @@ local function GetRow(i)
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		b:SetScript("OnClick", function(self, button)
 			-- warriors: a shout covers the whole raid, so any click fills the row
-			Cycle(row.caster, class, button == "RightButton" and -1 or 1, IsShiftKeyDown() or row.class == "WARRIOR")
+			Cycle(row.caster, row.class, class, button == "RightButton" and -1 or 1, IsShiftKeyDown() or row.class == "WARRIOR")
 		end)
 		row.cells[c] = b
 	end
@@ -432,10 +434,7 @@ function Rally_Refresh()
 	if not frame or not frame:IsShown() then return end
 	-- the window lists paladins and warriors; every other class casts its
 	-- standard buffs without needing an assignment
-	local roster = {}
-	for _, r in ipairs(Roster()) do
-		if GRID[r.class] then roster[#roster + 1] = r end
-	end
+	local roster = Roster()
 	for i, r in ipairs(roster) do
 		local row = GetRow(i)
 		row.caster = r.name
@@ -443,7 +442,7 @@ function Rally_Refresh()
 		local color = RAID_CLASS_COLORS[r.class]
 		row.name:SetText(r.name)
 		row.name:SetTextColor(color.r, color.g, color.b)
-		local assigned, editable, synced = assigns[r.name] or {}, CanEdit(r.name), HasAddon(r.name)
+		local assigned, editable, synced = assigns[r.name] or NO_ROW, CanEdit(r.name), HasAddon(r.name)
 		for c, class in ipairs(CLASSES) do
 			local cell, key = row.cells[c], assigned[class]
 			SetShown(cell, synced)
@@ -540,10 +539,10 @@ end
 ---------------------------------------------------------------------------
 local btn
 
-local function FormatLeft(t)
-	if t >= 3600 then return math.floor(t / 3600 + 0.5) .. "h" end
-	if t >= 60 then return math.floor(t / 60 + 0.5) .. "m" end
-	return math.floor(t) .. "s"
+local function SetTimeLeft(fs, t) -- formats on the C side: no Lua string per update
+	if t >= 3600 then fs:SetFormattedText("%dh", math.floor(t / 3600 + 0.5))
+	elseif t >= 60 then fs:SetFormattedText("%dm", math.floor(t / 60 + 0.5))
+	else fs:SetFormattedText("%ds", math.floor(t)) end
 end
 
 -- second and third results: seconds left and total duration (nil when absent or untimed)
@@ -615,22 +614,35 @@ local function MyRow()
 	return presumedRows[parity]
 end
 
+local FAKE_KEYS = { "KINGS", "MIGHT", "WISDOM", "SANC", "FORT", "SPIRIT", "SHADOW", "MARK", "AI", "BSHOUT", "CSHOUT", "HORN" }
 local function FakeScan() -- fake "missing buffs" list for the debug raid
-	local keys = { "KINGS", "MIGHT", "WISDOM", "SANC", "FORT", "SPIRIT", "SHADOW", "MARK", "AI", "BSHOUT", "CSHOUT", "HORN" }
 	local list = {}
 	for i = 1, #fakeRoster do
 		local member, buffs, seen = fakeRoster[i], {}, {}
 		for _ = 1, math.random(3) do
-			local key = keys[math.random(#keys)]
+			local key = FAKE_KEYS[math.random(#FAKE_KEYS)]
 			if not seen[key] then
 				seen[key] = true
 				buffs[#buffs + 1] = key
 			end
 		end
-		if #buffs == 0 then buffs[1] = keys[math.random(#keys)] end
+		if #buffs == 0 then buffs[1] = FAKE_KEYS[math.random(#FAKE_KEYS)] end
 		list[#list + 1] = { name = member.name, class = member.class, buffs = buffs }
 	end
 	return list
+end
+
+-- Scan runs every second, so its list and entries are reused. An entry is only
+-- good until the next Scan: keep values from it, never the table.
+local scanList, recast = {}, {}
+local pool, used = {}, 0
+local function NewEntry(name, class)
+	used = used + 1
+	local e = pool[used]
+	if not e then e = { buffs = {} }; pool[used] = e end
+	wipe(e.buffs)
+	e.name, e.class, e.key, e.spell, e.item, e.hold, e.unit, e.target, e.rez = name, class -- the rest nil
+	return e
 end
 
 -- Walks everyone in the group for the buffs assigned to me. Dead, offline
@@ -641,7 +653,7 @@ end
 -- there because a buff being overridden by someone else's cast vanishes
 -- from the aura list for a frame or two; a scan landing in that gap must
 -- not flash the missing-buff card over a buff the player actually has.
-local seenMissing = {}
+local seenMissing, nowMissing = {}, {} -- swapped after each scan
 -- 3.3.5 has no line-of-sight check, so a raider behind a wall passes the
 -- distance test and the button keeps aiming at them. When a cast fails for any
 -- reason, that raider is passed over for a while so the next one is tried;
@@ -650,27 +662,31 @@ local SKIP_FOR = 5
 local skipUntil, rezSkipUntil, lastTarget, lastRez = {}, {}, nil, false
 local rezPick -- name of the dead raider the button is aiming at, kept until it fails
 
--- Dead raiders in range, when I can resurrect. Returns list, cast like Scan:
+-- Dead raiders in range, when I can resurrect. Fills list, returns the cast:
 -- the pick is random, but sticks until it is resurrected or a cast on it fails,
 -- then another random one is tried.
-local function ScanDead(units, key)
+local function ScanDead(units, key, list)
 	local spell = BUFFS[key].spell
-	local range, list, open, now = SpellRange(spell), {}, {}, GetTime()
+	local range, now = SpellRange(spell), GetTime()
+	local pick, kept, open = nil, nil, 0
 	for _, u in ipairs(units) do
 		if UnitIsDead(u) and not UnitIsGhost(u) and UnitIsConnected(u) and UnitIsVisible(u) and InRange(u, range) then
 			local name = UnitName(u)
 			local _, uclass = UnitClass(u)
-			local entry = { name = name, class = uclass, buffs = { key },
-				castIt = { key = key, spell = spell, unit = u, target = name, rez = true } }
-			list[#list + 1] = entry
-			if (rezSkipUntil[name] or 0) < now and (skipUntil[name] or 0) < now then open[#open + 1] = entry end
+			local e = NewEntry(name, uclass)
+			e.buffs[1] = key
+			e.key, e.spell, e.unit, e.target, e.rez = key, spell, u, name, true
+			list[#list + 1] = e
+			if (rezSkipUntil[name] or 0) < now and (skipUntil[name] or 0) < now then
+				open = open + 1
+				if name == rezPick then kept = e end
+				if math.random(open) == 1 then pick = e end -- uniform over the open ones
+			end
 		end
 	end
-	local pick
-	for _, e in ipairs(open) do if e.name == rezPick then pick = e end end
-	if not pick and #open > 0 then pick = open[math.random(#open)] end
-	rezPick = pick and pick.name
-	return list, pick and pick.castIt
+	pick = kept or pick
+	rezPick = pick and pick.target
+	return pick
 end
 
 local THORNS_MAX = 10 -- Thorns is only worth casting in groups this small
@@ -684,7 +700,6 @@ local people = {} -- scanned raiders for the button tooltip: name, class, least 
 local seenPeople, personPool = {}, {} -- reused between scans to avoid per-second garbage
 
 local byName, byClass = {}, {} -- reused between scans (wiped / emptied each time)
-local NO_ROW = {} -- read only
 
 -- the tooltip entry of a scanned raider, made on first use
 local function Person(name, class)
@@ -744,13 +759,14 @@ local function ScanScrolls(units, list, small)
 				local key = s.key
 				local item = bagScrolls[key]
 				local hold = s.group and ME or name -- whose click hold applies
-				if item and (small or s.group) and Benefits(key, class) and (scrollHeld[key][hold] or 0) < now and ScrollInRange(item, u) then
+				if item and (small or s.group) and Benefits(key, class) and (scrollHeld[key][hold] or 0) < now then
 					local has, left = HasBuff(u, BUFFS[key])
-					if not has and not left then -- an expiring class buff still blocks the scroll
+					-- an expiring class buff still blocks the scroll
+					if not has and not left and ScrollInRange(item, u) then
 						if not entry then
-							entry = { name = name, class = class, buffs = {},
-								castIt = { key = key, item = item, hold = hold,
-									unit = s.group and "player" or u, target = not s.group and name or nil } }
+							entry = NewEntry(name, class)
+							entry.key, entry.item, entry.hold = key, item, hold
+							entry.unit, entry.target = s.group and "player" or u, not s.group and name or nil
 							byName[name] = entry
 							list[#list + 1] = entry
 							-- the hover list must show the scroll, not a class buff's timer
@@ -767,18 +783,20 @@ end
 
 local function Scan()
 	lowestLeft, lowestDur = nil, nil
+	used = 0
 	wipe(byName)
 	wipe(people)
 	wipe(seenPeople)
 	if debugOn then return FakeScan() end
-	local list, cast = {}, nil
+	local list, cast = scanList, nil
+	wipe(list)
 	if UnitIsDeadOrGhost("player") then return list end
 	local units = Units()
 	local size = #units
 	local rezKey = REZ[MY_CLASS]
 	if rezKey and not InCombatLockdown() and Known(BUFFS[rezKey].spell) then
-		local dead, rez = ScanDead(units, rezKey)
-		if #dead > 0 then return dead, rez, true end
+		local rez = ScanDead(units, rezKey, list)
+		if #list > 0 then return list, rez, true end
 	end
 	local row = MyRow() or NO_ROW -- classes without buffs go straight to scrolls
 	-- with nobody missing: the buff with the least time left, to be recast
@@ -835,15 +853,15 @@ local function Scan()
 								end
 							end
 							if not has then
-							local entry = byName[pname]
-							if not entry then
-								entry = { name = pname, class = class, buffs = {},
-									castIt = { key = bkey, spell = spell, unit = onSelf and "player" or u,
-											target = not onSelf and pname or nil } }
-								byName[pname] = entry
-								list[#list + 1] = entry
-							end
-							entry.buffs[#entry.buffs + 1] = bkey
+								local entry = byName[pname]
+								if not entry then
+									entry = NewEntry(pname, class)
+									entry.key, entry.spell = bkey, spell
+									entry.unit, entry.target = onSelf and "player" or u, not onSelf and pname or nil
+									byName[pname] = entry
+									list[#list + 1] = entry
+								end
+								entry.buffs[#entry.buffs + 1] = bkey
 							end
 						end
 					end
@@ -852,21 +870,24 @@ local function Scan()
 		end
 	end
 	if #list == 0 and not InCombatLockdown() then ScanScrolls(units, list, size <= SCROLL_MAX) end
-	local confirmed, time = {}, GetTime()
-	for name in pairs(seenMissing) do if not byName[name] then seenMissing[name] = nil end end
-	for _, e in ipairs(list) do
+	local n, time = 0, GetTime()
+	for i, e in ipairs(list) do -- keep, in place, those also missing last scan
+		nowMissing[e.name] = true
 		if seenMissing[e.name] then
-			confirmed[#confirmed + 1] = e
-			if not cast and (not e.castIt.target or (skipUntil[e.castIt.target] or 0) < time) then
-				cast = e.castIt
-			end
+			n = n + 1
+			list[n] = e
+			if not cast and (not e.target or (skipUntil[e.target] or 0) < time) then cast = e end
 		end
-		seenMissing[e.name] = true
 	end
-	if not cast and #list == 0 and reLeft then
-		cast = { key = reKey, spell = reSpell, unit = reUnit, target = reTarget }
+	local nothingMissing = #list == 0
+	for i = #list, n + 1, -1 do list[i] = nil end
+	seenMissing, nowMissing = nowMissing, seenMissing
+	wipe(nowMissing)
+	if nothingMissing and reLeft then
+		recast.key, recast.spell, recast.unit, recast.target = reKey, reSpell, reUnit, reTarget
+		cast = recast
 	end
-	return confirmed, cast
+	return list, cast
 end
 
 -- missing-buffs list shown above the cast button
@@ -893,6 +914,12 @@ local function GetListLine(i)
 	return line
 end
 
+local function FinishList(n) -- hide the unused lines and fit the frame to n
+	for i = n + 1, #listLines do listLines[i]:Hide() end
+	listFrame:SetHeight(16 + n * LINE_H)
+	SetShown(listFrame, n > 0)
+end
+
 local function UpdateList(list)
 	local n = #list
 	for i = 1, n do
@@ -905,9 +932,7 @@ local function UpdateList(list)
 		line.time:SetText("")
 		line:Show()
 	end
-	for i = n + 1, #listLines do listLines[i]:Hide() end
-	listFrame:SetHeight(16 + n * LINE_H)
-	SetShown(listFrame, n > 0)
+	FinishList(n)
 end
 
 -- Secure attributes can't change in combat, so the button is armed with what
@@ -956,12 +981,11 @@ local function ArmPaladin(row)
 	btn:SetAttribute("type", "spell")
 	btn:SetAttribute("rally-i", 0)
 	btn:SetAttribute("rally-n", n)
-	btn.armed = true
 	return true
 end
 
 local function ArmCombat()
-	btn.armed, btn.armedKeys, btn.armedClasses = nil, {}, nil
+	btn.armedKeys, btn.armedClasses = {}, nil
 	btn:SetAttribute("rally-n", 0)
 	local row = MyRow()
 	if not row or UnitIsDeadOrGhost("player") then return false end
@@ -1002,11 +1026,11 @@ local function ArmCombat()
 		btn:SetAttribute("type", "macro")
 		btn:SetAttribute("macrotext", "/castsequence [@player] reset=10 " .. table.concat(spells, ", "))
 	end
-	btn.armed = true
 	return true
 end
 
 local lastList = {}
+local WHITE = { r = 1, g = 1, b = 1 }
 
 local function SortKey(x) return x.missing and -1 or x.left or (x.off and 4e12 or x.dead and 3e12 or x.oor and 2e12 or 1e12) end
 local function ByUrgency(a, b)
@@ -1022,24 +1046,19 @@ local function ShowPeople()
 	local n = math.min(#people, 25)
 	for i = 1, n do
 		local line, p = GetListLine(i), people[i]
-		local c = RAID_CLASS_COLORS[p.class] or { r = 1, g = 1, b = 1 }
-		local text, tr, tg, tb = "", 0.6, 0.6, 0.6
-		if p.missing then text, tr, tg, tb = "missing", 1, 0.15, 0.15
-		elseif p.left then text, tr, tg, tb = FormatLeft(p.left), 0.1, 1, 0.1
-		elseif p.off then text = "OFF"
-		elseif p.dead then text = "DEAD"
-		elseif p.oor then text = "OOR" end
+		local c = RAID_CLASS_COLORS[p.class] or WHITE
+		local tr, tg, tb = 0.6, 0.6, 0.6
+		if p.missing then line.time:SetText("missing"); tr, tg, tb = 1, 0.15, 0.15
+		elseif p.left then SetTimeLeft(line.time, p.left); tr, tg, tb = 0.1, 1, 0.1
+		else line.time:SetText(p.off and "OFF" or p.dead and "DEAD" or p.oor and "OOR" or "") end
 		line.icon:SetTexture(BuffIcon(p.key or "KINGS"))
 		SetShown(line.icon, p.key ~= nil)
 		line.name:SetText(p.name)
 		line.name:SetTextColor(c.r, c.g, c.b)
-		line.time:SetText(text)
 		line.time:SetTextColor(tr, tg, tb)
 		line:Show()
 	end
-	for i = n + 1, #listLines do listLines[i]:Hide() end
-	listFrame:SetHeight(16 + n * LINE_H)
-	SetShown(listFrame, n > 0)
+	FinishList(n)
 end
 
 local function RenderList()
@@ -1061,7 +1080,9 @@ local function Aim(cast)
 	btn:SetAttribute("item", cast and cast.item)
 	btn:SetAttribute("spell", cast and cast.spell)
 	btn:SetAttribute("unit", cast and cast.unit)
-	btn.scroll = cast and cast.item and cast or nil
+	-- values, not the entry: the next scan reuses it
+	if cast and cast.item then btn.scrollKey, btn.scrollHold = cast.key, cast.hold
+	else btn.scrollKey = nil end
 	if cast then
 		btn.target, btn.rez = cast.target, cast.rez
 		btn.icon:SetTexture(BuffIcon(cast.key))
@@ -1071,29 +1092,39 @@ local function Aim(cast)
 	end
 end
 
+local tick = 0 -- seconds since the last scan
 local function UpdateButton()
 	if not btn then return end
+	tick = 0 -- an event-driven scan postpones the periodic one
 	local list, cast, dead = Scan()
 	if not lowestLeft then
 		btn.left:SetText("")
 	else
-		btn.left:SetText(FormatLeft(lowestLeft))
+		SetTimeLeft(btn.left, lowestLeft)
 		if lowestDur and lowestDur > 0 and lowestLeft < lowestDur * 0.1 then btn.left:SetTextColor(1, 0.15, 0.15)
 		else btn.left:SetTextColor(0.1, 1, 0.1) end
 	end
 	local inCombat = InCombatLockdown()
 	if inCombat then -- only what the armed button can cast is listed; the rest is hidden
-		local shown = {}
-		for _, e in ipairs(list) do
-			local buffs = {}
-			for _, key in ipairs(e.buffs) do
-				if (btn.armedKeys and btn.armedKeys[key]) or (btn.armedClasses and btn.armedClasses[e.class]) then
-					buffs[#buffs + 1] = key
+		local n = 0 -- filtered in place
+		for i = 1, #list do
+			local e = list[i]
+			local buffs, k = e.buffs, 0
+			local classArmed = btn.armedClasses and btn.armedClasses[e.class]
+			for j = 1, #buffs do
+				local key = buffs[j]
+				buffs[j] = nil
+				if classArmed or (btn.armedKeys and btn.armedKeys[key]) then
+					k = k + 1
+					buffs[k] = key
 				end
 			end
-			if #buffs > 0 then shown[#shown + 1] = { name = e.name, class = e.class, buffs = buffs } end
+			if k > 0 then
+				n = n + 1
+				list[n] = e
+			end
 		end
-		list = shown
+		for i = #list, n + 1, -1 do list[i] = nil end
 	end
 	lastList = list
 	RenderList()
@@ -1117,7 +1148,7 @@ local function UpdateButton()
 	end
 	local missing = 0
 	for _, e in ipairs(list) do missing = missing + #e.buffs end
-	btn:SetText(missing .. (dead and " dead!" or " missing!"))
+	btn:SetFormattedText(dead and "%d dead!" or "%d missing!", missing)
 end
 
 local function BuildList()
@@ -1188,8 +1219,8 @@ local function BuildButton()
 	end)
 	btn:HookScript("OnClick", function(_, button)
 		-- don't offer the same scroll again (and waste it) before the aura shows up
-		if button == "LeftButton" and btn.scroll and not InCombatLockdown() then
-			scrollHeld[btn.scroll.key][btn.scroll.hold] = GetTime() + 3
+		if button == "LeftButton" and btn.scrollKey and not InCombatLockdown() then
+			scrollHeld[btn.scrollKey][btn.scrollHold] = GetTime() + 3
 			UpdateButton()
 		end
 		if button == "RightButton" then
@@ -1209,11 +1240,10 @@ end
 -- Events
 ---------------------------------------------------------------------------
 local driver = CreateFrame("Frame")
-local tick = 0
 
 driver:SetScript("OnUpdate", function(_, elapsed)
 	tick = tick + elapsed
-	if tick > 1 then tick = 0; if btn then UpdateButton() end end
+	if tick > 1 then tick = 0; UpdateButton() end
 end)
 
 driver:RegisterEvent("PLAYER_LOGIN")
@@ -1259,7 +1289,6 @@ driver:SetScript("OnEvent", function(_, event, unit)
 		UpdateButton()
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		if btn then -- re-arm: UpdateButton sets a fresh spell/unit out of combat
-			btn.armed = nil
 			btn:SetAttribute("rally-n", 0) -- stop the click wrapper rotating targets
 			btn:SetAttribute("type", "spell")
 			btn:SetAttribute("macrotext", nil)
@@ -1278,13 +1307,12 @@ local function ToggleDebug()
 	debugOn = not debugOn
 	if debugOn then
 		fakeRoster = MakeFakeRoster()
-		fakeDB = {}
 		Log("debug raid active - real assignments are untouched.")
 	else
-		fakeRoster, fakeDB = nil, nil
+		fakeRoster = nil
 		Log("debug raid off.")
 	end
-	assigns = debugOn and fakeDB or RallyDB.assign
+	assigns = debugOn and {} or RallyDB.assign
 	Rally_Refresh()
 	if frame then
 		frame:Show()
@@ -1303,7 +1331,7 @@ SlashCmdList["RALLY"] = function(msg)
 		-- an empty table is an explicit clear (SyncAll sends it as all "-");
 		-- a missing row is not broadcast at all, so mark the roster's rows
 		for _, r in ipairs(Roster()) do
-			if GRID[r.class] then assigns[r.name] = {} end
+			assigns[r.name] = {}
 		end
 		Rally.SyncAll()
 		Rally_Refresh()
