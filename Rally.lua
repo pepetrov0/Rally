@@ -1206,8 +1206,8 @@ local function BuildButton()
 			if frame:IsShown() then frame:Hide() else frame:Show() end
 		end
 	end)
-	btn:SetScript("OnEnter", function(self) self.hovered = true; ShowButtonTip(self); RenderList() end)
-	btn:SetScript("OnLeave", function(self) self.hovered = nil; GameTooltip:Hide(); RenderList() end)
+	btn:HookScript("OnEnter", function(self) self.hovered = true; ShowButtonTip(self); RenderList() end)
+	btn:HookScript("OnLeave", function(self) self.hovered = nil; GameTooltip:Hide(); RenderList() end)
 	if RallyDB.pos then
 		btn:ClearAllPoints()
 		btn:SetPoint(RallyDB.pos[1], UIParent, RallyDB.pos[2], RallyDB.pos[3], RallyDB.pos[4])
