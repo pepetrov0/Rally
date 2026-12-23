@@ -3,7 +3,7 @@
 *Raid buff assignments for all classes — PallyPower-style, but simple*
 
 ![WoW WotLK 3.3.5a](https://img.shields.io/badge/WoW-Wrath%20of%20the%20Lich%20King%203.3.5a-9b1c1c?style=flat-square)
-![Version](https://img.shields.io/badge/version-1.7.2-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.7.3-blue?style=flat-square)
 
 [Features](#features) • [Installation](#installation) • [Usage](#usage) • [How buffing works](#how-buffing-works) • [PallyPower integration](#pallypower-integration)
 
@@ -125,3 +125,7 @@ The bundled `Sync.lua` bridges Rally and [PallyPower](https://www.wowace.com/pro
 
 > [!NOTE]
 > `Sync.lua` owns all of Rally's addon-message traffic: Rally's own protocol (paladin and warrior rows) plus the PallyPower bridge. It talks to Rally.lua through a small interface on the `Rally` table, runs a paced outgoing queue for both protocols, and stays silent while `/rally debug` is active. Deleting the file turns all syncing off — Rally keeps working locally (also for offline play).
+
+## License
+
+[MIT](LICENSE)
