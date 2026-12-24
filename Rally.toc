@@ -2,7 +2,7 @@
 ## Title: Rally
 ## Notes: Raid buff assignments for all classes (PallyPower-style, simplified)
 ## Author: Petar Petrov
-## Version: 1.7.3
+## Version: 1.7.4
 ## OptionalDeps: ElvUI
 ## SavedVariables: RallyDB
 
