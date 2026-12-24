@@ -63,7 +63,7 @@ The lowest time left on your buffs is shown at the right edge of the button, gre
 One row per paladin or warrior, one column per target class:
 
 - **Click** a cell — cycle to the next blessing (paladins) or shout (warriors)
-- **Shift-click** — set the whole paladin row at once; warrior rows are always set as a whole
+- **Shift-click** — set the whole paladin row at once (classes that gain nothing from the blessing get none); warrior rows are always set as a whole
 - **Right-click** — cycle to the previous blessing
 - **Hover** — tooltip showing the exact spells the cell casts
 
@@ -105,7 +105,7 @@ Drums and runescrolls cover the whole group and are checked first for each raide
 | Drums of the Wild | Mark / Gift of the Wild |
 | Runescroll of Fortitude | Power Word: Fortitude, Prayer of Fortitude |
 
-A class is only listed for, and buffed with, what it gains from, even when assigned otherwise:
+A class is only listed for, and buffed with, what it gains from, even when assigned otherwise (the window also never offers or shows such a blessing):
 
 | Buffs | Skipped on |
 |---|---|

@@ -347,8 +347,16 @@ end
 
 local NO_ROW = {} -- read only
 
+-- what a cell shows: a blessing the class gains nothing from (saved earlier or
+-- sent by PallyPower) reads as unassigned
+local function CellKey(caster, casterClass, class)
+	local key = (assigns[caster] or NO_ROW)[class]
+	if casterClass == "PALADIN" and key and not Benefits(key, class) then return nil end
+	return key
+end
+
 local function ShowCellTooltip(cell, row, class)
-	local key = (assigns[row.caster] or NO_ROW)[class]
+	local key = CellKey(row.caster, row.class, class)
 	GameTooltip:SetOwner(cell, "ANCHOR_RIGHT")
 	GameTooltip:SetText(row.caster .. " > " .. LOCALIZED_CLASS_NAMES_MALE[class])
 	if key then
@@ -363,7 +371,11 @@ end
 
 local function Cycle(caster, casterClass, targetClass, dir, wholeRow)
 	if not CanEdit(caster) then return end
-	local list = CASTERS[casterClass] -- blessings or shouts
+	local paladin = casterClass == "PALADIN"
+	local list = {} -- blessings (only those this class gains from) or shouts
+	for _, k in ipairs(CASTERS[casterClass]) do
+		if not paladin or Benefits(k, targetClass) then list[#list + 1] = k end
+	end
 	local row = assigns[caster]
 	if not row then row = {}; assigns[caster] = row end
 	local idx = 0
@@ -372,7 +384,11 @@ local function Cycle(caster, casterClass, targetClass, dir, wholeRow)
 	if idx > #list then idx = 0 elseif idx < 0 then idx = #list end
 	local value = idx > 0 and list[idx] or nil
 	if wholeRow then
-		for _, class in ipairs(CLASSES) do row[class] = value end
+		-- classes that gain nothing from the blessing get none
+		for _, class in ipairs(CLASSES) do
+			local none = paladin and value and not Benefits(value, class)
+			row[class] = not none and value or nil
+		end
 	else
 		row[targetClass] = value
 	end
@@ -442,9 +458,9 @@ function Rally_Refresh()
 		local color = RAID_CLASS_COLORS[r.class]
 		row.name:SetText(r.name)
 		row.name:SetTextColor(color.r, color.g, color.b)
-		local assigned, editable, synced = assigns[r.name] or NO_ROW, CanEdit(r.name), HasAddon(r.name)
+		local editable, synced = CanEdit(r.name), HasAddon(r.name)
 		for c, class in ipairs(CLASSES) do
-			local cell, key = row.cells[c], assigned[class]
+			local cell, key = row.cells[c], CellKey(r.name, r.class, class)
 			SetShown(cell, synced)
 			if synced then
 				SetCellIcons(cell, key)
