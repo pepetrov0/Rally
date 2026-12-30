@@ -471,7 +471,8 @@ local function ShowCellMenu(caster, class)
 	end
 	ClassNames(class)
 	local menu = { { text = "Clear", notCheckable = true, func = function() Pick(nil) end },
-		{ text = "Clear All", notCheckable = true, func = function() Pick(nil, true) end } }
+		{ text = "Clear All", notCheckable = true, func = function() Pick(nil, true) end },
+		{ text = "", notCheckable = true, disabled = true } }
 	for _, key in ipairs(CASTERS.PALADIN) do
 		if Benefits(key, class) then
 			local sub = {
