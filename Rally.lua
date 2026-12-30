@@ -956,52 +956,42 @@ end
 -- yourself) and the priest prayers, Gift of the Wild and Arcane Brilliance, which hit the group
 -- around the caster.
 -- Several buffs go in a castsequence that walks through them click by click.
--- Paladins: a greater blessing lands on the whole class, so one representative
--- per assigned class is enough. Going into combat everyone is still buffed, so
--- nothing is filtered on missing: the button refreshes them as they run out. Each click (see the wrapped OnClick in
--- BuildButton) moves on to the next pair, so the blessings go out in order.
+-- Paladins: each click puts an assigned blessing on the targeting cursor, to be
+-- clicked onto a teammate; with several, each click (see the wrapped OnClick in
+-- BuildButton) moves on to the next one.
 -- Reagents must last 5 casts per buff about to be armed (GetSpellCount counts
 -- casts left, and the buffs of a class share their reagent).
 local REAGENT_CASTS = 5
 local function HasReagents(spell, buffs) return (GetSpellCount(spell) or 0) >= REAGENT_CASTS * buffs end
 
 local function ArmPaladin(row)
-	local picks, units = {}, Units()
-	btn.armedClasses = {}
+	local picks, seen, classes = {}, {}, {}
 	for _, class in ipairs(CLASSES) do
 		local opt = row[class] and ASSIGN[row[class]]
-		local buff = opt and BUFFS[opt.buffs[1]]
-		local spell = buff and PickSpell(buff)
-		if spell and spell == buff.spell and Benefits(opt.buffs[1], class) then
-			local range = SpellRange(spell)
-			for _, u in ipairs(units) do
-				local _, uclass = UnitClass(u)
-				if uclass == class and UnitIsConnected(u) and UnitIsVisible(u) and not UnitIsDeadOrGhost(u)
-					and InRange(u, range) then
-					picks[#picks + 1] = { spell = spell, unit = u, class = class }
-					break
-				end
+		local key = opt and opt.buffs[1]
+		local spell = key and Benefits(key, class) and PickSpell(BUFFS[key])
+		if spell then
+			classes[class] = true
+			if not seen[spell] then
+				seen[spell] = true
+				picks[#picks + 1] = { spell = spell, key = key }
 			end
 		end
 	end
-	local n = 0
-	for _, pick in ipairs(picks) do
-		if HasReagents(pick.spell, #picks) then
-			n = n + 1
-			btn:SetAttribute("rally-spell" .. n, pick.spell)
-			btn:SetAttribute("rally-unit" .. n, pick.unit)
-			btn.armedClasses[pick.class] = true
-		end
+	if #picks == 0 then return false end
+	for n, pick in ipairs(picks) do -- @none: always the cursor, never my target or myself
+		btn:SetAttribute("rally-macro" .. n, "/cast [@none] " .. pick.spell)
 	end
-	if n == 0 then return false end
-	btn:SetAttribute("type", "spell")
+	btn.armedClasses, btn.armedSpells = classes, picks
+	btn:SetAttribute("type", "macro")
+	btn:SetAttribute("macrotext", btn:GetAttribute("rally-macro1"))
 	btn:SetAttribute("rally-i", 0)
-	btn:SetAttribute("rally-n", n)
+	btn:SetAttribute("rally-n", #picks)
 	return true
 end
 
 local function ArmCombat()
-	btn.armedKeys, btn.armedClasses = {}, nil
+	btn.armedKeys, btn.armedClasses, btn.armedSpells = {}, nil, nil
 	btn:SetAttribute("rally-n", 0)
 	local row = MyRow()
 	if not row or UnitIsDeadOrGhost("player") then return false end
@@ -1109,7 +1099,7 @@ local function Aim(cast)
 end
 
 local tick = 0 -- seconds since the last scan
-local function UpdateButton()
+local function UpdateButton(entering) -- entering: combat starts, lockdown not up yet
 	if not btn then return end
 	tick = 0 -- an event-driven scan postpones the periodic one
 	local list, cast, dead = Scan()
@@ -1120,7 +1110,7 @@ local function UpdateButton()
 		if lowestDur and lowestDur > 0 and lowestLeft < lowestDur * 0.1 then btn.left:SetTextColor(1, 0.15, 0.15)
 		else btn.left:SetTextColor(0.1, 1, 0.1) end
 	end
-	local inCombat = InCombatLockdown()
+	local inCombat = entering or InCombatLockdown()
 	if inCombat then -- only what the armed button can cast is listed; the rest is hidden
 		local n = 0 -- filtered in place
 		for i = 1, #list do
@@ -1149,8 +1139,16 @@ local function UpdateButton()
 	-- only touch them out of combat; Enable/Disable and arming happen at the
 	-- combat transitions (PLAYER_REGEN_DISABLED/ENABLED), not here
 	if inCombat then -- the button only casts what ArmCombat armed, so say so
-		btn:SetText("In combat!")
-		btn.iconFrame:Hide()
+		local armed = btn.armedSpells
+		if armed then -- the blessing on the cursor, before the first click the first one
+			local pick = armed[math.max(btn:GetAttribute("rally-i") or 0, 1)]
+			btn:SetText(BUFFS[pick.key].label)
+			btn.icon:SetTexture(BuffIcon(pick.key))
+			btn.iconFrame:Show()
+		else
+			btn:SetText("In combat!")
+			btn.iconFrame:Hide()
+		end
 		return
 	end
 	btn:Show() -- always visible; the text states how much is missing
@@ -1212,11 +1210,10 @@ local function BuildButton()
 	local header = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
 	SecureHandlerWrapScript(btn, "OnClick", header, [[
 		local n = self:GetAttribute("rally-n") or 0
-		if n == 0 then return end
+		if n == 0 or button ~= "LeftButton" then return end
 		local i = (self:GetAttribute("rally-i") or 0) % n + 1
 		self:SetAttribute("rally-i", i)
-		self:SetAttribute("spell", self:GetAttribute("rally-spell" .. i))
-		self:SetAttribute("unit", self:GetAttribute("rally-unit" .. i))
+		self:SetAttribute("macrotext", self:GetAttribute("rally-macro" .. i))
 	]])
 	Skin("castbutton", btn)
 	btn:SetMovable(true)
@@ -1239,6 +1236,7 @@ local function BuildButton()
 			scrollHeld[btn.scrollKey][btn.scrollHold] = GetTime() + 3
 			UpdateButton()
 		end
+		if button == "LeftButton" and btn.armedSpells and InCombatLockdown() then UpdateButton() end
 		if button == "RightButton" then
 			if frame:IsShown() then frame:Hide() else frame:Show() end
 		end
@@ -1302,9 +1300,10 @@ driver:SetScript("OnEvent", function(_, event, unit)
 			btn:Disable()
 			btn:SetAttribute("type", nil) -- a stale pre-combat spell must not go off
 		end
-		UpdateButton()
+		UpdateButton(true)
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		if btn then -- re-arm: UpdateButton sets a fresh spell/unit out of combat
+			btn.armedSpells = nil
 			btn:SetAttribute("rally-n", 0) -- stop the click wrapper rotating targets
 			btn:SetAttribute("type", "spell")
 			btn:SetAttribute("macrotext", nil)
