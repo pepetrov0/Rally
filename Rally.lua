@@ -25,6 +25,10 @@ local _, MY_CLASS = UnitClass("player") -- never changes, so looked up once
 local assigns -- the assignment table in use: real RallyDB.assign, or fake in debug
 
 function Rally.Assigns() return assigns end -- Sync.lua reads and writes the table in use
+-- per-player exceptions, normal blessings: singles[paladin][player] = assign key
+-- (an empty table is an explicit "none" and gets synced; nil is "don't know")
+local singles
+function Rally.Singles() return singles end
 
 ---------------------------------------------------------------------------
 -- Logging
@@ -164,7 +168,10 @@ local GRID = { PALADIN = true, WARRIOR = true }
 -- target class columns (order matters for the sync message)
 local CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "DEATHKNIGHT", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 
-Rally.GRID, Rally.CLASSES, Rally.ASSIGN = GRID, CLASSES, ASSIGN -- Sync.lua wire format
+local BLESSINGS = {} -- what an exception can be
+for _, key in ipairs(CASTERS.PALADIN) do BLESSINGS[key] = true end
+
+Rally.GRID, Rally.CLASSES, Rally.ASSIGN, Rally.BLESSINGS = GRID, CLASSES, ASSIGN, BLESSINGS -- Sync.lua wire format
 
 -- auto-assign: blessings per target class in order of priority.
 -- Paladin #1 (by name) gets entry 1, paladin #2 gets entry 2, ...
@@ -355,6 +362,43 @@ local function CellKey(caster, casterClass, class)
 	return key
 end
 
+local names = {}
+-- the group's players of a class; one reused table, good until the next call
+local function ClassNames(class)
+	wipe(names)
+	if debugOn then
+		for _, r in ipairs(fakeRoster) do
+			if r.class == class then names[#names + 1] = r.name end
+		end
+	else
+		for _, u in ipairs(Units()) do
+			local _, uclass = UnitClass(u)
+			local name = uclass == class and UnitName(u)
+			if name then names[#names + 1] = name end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local function HasSingles(caster, class)
+	local t = singles[caster]
+	if not t or not next(t) then return false end
+	for _, name in ipairs(ClassNames(class)) do
+		if t[name] then return true end
+	end
+	return false
+end
+
+-- class nil: every exception of that paladin
+local function DropSingles(caster, class)
+	local t = singles[caster]
+	if not t then return end
+	if not class then wipe(t) return end
+	for _, name in ipairs(ClassNames(class)) do t[name] = nil end
+end
+Rally.DropSingles = DropSingles -- Sync.lua: PallyPower reassigned a class
+
 local function ShowCellTooltip(cell, row, class)
 	local key = CellKey(row.caster, row.class, class)
 	GameTooltip:SetOwner(cell, "ANCHOR_RIGHT")
@@ -366,23 +410,19 @@ local function ShowCellTooltip(cell, row, class)
 	else
 		GameTooltip:AddLine("Not assigned", 0.6, 0.6, 0.6)
 	end
+	for _, name in ipairs(ClassNames(class)) do
+		local single = (singles[row.caster] or NO_ROW)[name]
+		if single then GameTooltip:AddLine(name .. ": " .. BUFFS[ASSIGN[single].buffs[1]].lesser) end
+	end
 	GameTooltip:Show()
 end
 
-local function Cycle(caster, casterClass, targetClass, dir, wholeRow)
+-- assigning a class (or the whole row) removes its exceptions
+local function Assign(caster, casterClass, targetClass, value, wholeRow)
 	if not CanEdit(caster) then return end
 	local paladin = casterClass == "PALADIN"
-	local list = {} -- blessings (only those this class gains from) or shouts
-	for _, k in ipairs(CASTERS[casterClass]) do
-		if not paladin or Benefits(k, targetClass) then list[#list + 1] = k end
-	end
 	local row = assigns[caster]
 	if not row then row = {}; assigns[caster] = row end
-	local idx = 0
-	for i, k in ipairs(list) do if row[targetClass] == k then idx = i end end
-	idx = idx + dir
-	if idx > #list then idx = 0 elseif idx < 0 then idx = #list end
-	local value = idx > 0 and list[idx] or nil
 	if wholeRow then
 		-- classes that gain nothing from the blessing get none
 		for _, class in ipairs(CLASSES) do
@@ -392,8 +432,66 @@ local function Cycle(caster, casterClass, targetClass, dir, wholeRow)
 	else
 		row[targetClass] = value
 	end
+	if paladin then
+		singles[caster] = singles[caster] or {}
+		DropSingles(caster, not wholeRow and targetClass or nil)
+	end
 	Rally.SendRow(caster)
 	Rally_Refresh()
+end
+
+local function Cycle(caster, casterClass, targetClass, dir, wholeRow)
+	local list = {} -- blessings (only those this class gains from) or shouts
+	for _, k in ipairs(CASTERS[casterClass]) do
+		if casterClass ~= "PALADIN" or Benefits(k, targetClass) then list[#list + 1] = k end
+	end
+	local idx = 0
+	for i, k in ipairs(list) do if (assigns[caster] or NO_ROW)[targetClass] == k then idx = i end end
+	idx = idx + dir
+	if idx > #list then idx = 0 elseif idx < 0 then idx = #list end
+	Assign(caster, casterClass, targetClass, list[idx], wholeRow)
+end
+
+local function SetSingle(caster, name, key)
+	if not CanEdit(caster) then return end
+	singles[caster] = singles[caster] or {}
+	singles[caster][name] = key
+	Rally.SendRow(caster)
+	Rally_Refresh()
+end
+
+-- right-click on a paladin cell
+local menuFrame
+local function ShowCellMenu(caster, class)
+	if not CanEdit(caster) then return end
+	menuFrame = menuFrame or CreateFrame("Frame", "RallyMenu", UIParent, "UIDropDownMenuTemplate")
+	local function Pick(value, wholeRow)
+		Assign(caster, "PALADIN", class, value, wholeRow)
+		CloseDropDownMenus()
+	end
+	ClassNames(class)
+	local menu = { { text = "Clear", notCheckable = true, func = function() Pick(nil) end },
+		{ text = "Clear All", notCheckable = true, func = function() Pick(nil, true) end } }
+	for _, key in ipairs(CASTERS.PALADIN) do
+		if Benefits(key, class) then
+			local sub = {
+				{ text = LOCALIZED_CLASS_NAMES_MALE[class], notCheckable = true, func = function() Pick(key) end },
+				{ text = "All", notCheckable = true, func = function() Pick(key, true) end },
+			}
+			if names[1] then sub[#sub + 1] = { text = "", notCheckable = true, disabled = true } end
+			for _, name in ipairs(names) do
+				sub[#sub + 1] = {
+					text = name,
+					keepShownOnClick = true,
+					checked = function() return (singles[caster] or NO_ROW)[name] == key end,
+					func = function(_, _, _, checked) SetSingle(caster, name, checked and key or nil) end,
+				}
+			end
+			menu[#menu + 1] = { text = BUFFS[ASSIGN[key].buffs[1]].lesser, notCheckable = true, hasArrow = true, menuList = sub }
+		end
+	end
+	GameTooltip:Hide()
+	EasyMenu(menu, menuFrame, "cursor", 0, 0, "MENU")
 end
 
 local function GetRow(i)
@@ -428,7 +526,15 @@ local function GetRow(i)
 		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		Skin("cell", b)
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b.dot = b:CreateTexture(nil, "OVERLAY") -- this cell has exceptions
+		b.dot:SetTexture(1, 0.82, 0, 1)
+		Size(b.dot, 7, 7)
+		b.dot:SetPoint("BOTTOMRIGHT", -2, 2)
 		b:SetScript("OnClick", function(self, button)
+			if button == "RightButton" and row.class == "PALADIN" then
+				ShowCellMenu(row.caster, class)
+				return
+			end
 			-- warriors: a shout covers the whole raid, so any click fills the row
 			Cycle(row.caster, row.class, class, button == "RightButton" and -1 or 1, IsShiftKeyDown() or row.class == "WARRIOR")
 		end)
@@ -465,6 +571,7 @@ function Rally_Refresh()
 			if synced then
 				SetCellIcons(cell, key)
 				cell:SetAlpha(editable and 1 or 0.5)
+				SetShown(cell.dot, r.class == "PALADIN" and HasSingles(r.name, class))
 			end
 		end
 		SetShown(row.missing, not synced)
@@ -487,6 +594,7 @@ local function AutoAssign()
 			local row = {}
 			for _, class in ipairs(CLASSES) do row[class] = PALADIN_PRIORITY[class][paladins] end
 			assigns[r.name] = row
+			singles[r.name] = {}
 			Rally.SendRow(r.name)
 		elseif r.class == "WARRIOR" then
 			warriors = warriors + 1
@@ -545,7 +653,7 @@ local function BuildWindow()
 	local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	hint:SetPoint("BOTTOM", 0, 26)
 	hint:SetJustifyH("CENTER")
-	hint:SetText("Click: next   Shift-click: whole row   Right-click: previous")
+	hint:SetText("Click: next   Shift-click: whole row   Right-click: menu (warriors: previous)")
 
 	Skin("window", frame, close, title, hint)
 end
@@ -797,6 +905,51 @@ local function ScanScrolls(units, list, small)
 	end
 end
 
+-- with nobody missing: the buff with the least time left, to be recast
+local reLeft, reKey, reSpell, reUnit, reTarget
+local mine -- my exceptions, set by each scan
+
+-- an exception I cannot cast leaves the player on the class blessing
+local function Excepted(u, class)
+	if not next(mine) then return end -- the usual case
+	local key = mine[UnitName(u)]
+	if key and Benefits(key, class) and Known(BUFFS[key].lesser) then return key end
+end
+-- one raider against one buff: the hover list, the missing list and the refresh pick
+local function Check(u, class, bkey, spell, onSelf, range)
+	local buff = BUFFS[bkey]
+	local pname = UnitName(u)
+	local p = Person(pname, class)
+	if not UnitIsConnected(u) then p.off = true return end
+	if UnitIsDeadOrGhost(u) then p.dead = true return end
+	if not (UnitIsVisible(u) and InRange(u, range)) then p.oor = true return end
+	local has, left, dur = HasBuff(u, buff)
+	if not has and not p.missing then p.missing, p.key = true, bkey end
+	if left and (not p.left or left < p.left) then
+		p.left = left
+		if not p.missing then p.key = bkey end
+	end
+	p.key = p.key or bkey
+	if left and (not lowestLeft or left < lowestLeft) then lowestLeft, lowestDur = left, dur end
+	if has and left and (not reLeft or left < reLeft) then
+		local target = not onSelf and pname or nil
+		if not target or (skipUntil[target] or 0) < GetTime() then
+			reLeft, reKey, reSpell = left, bkey, spell
+			reUnit, reTarget = onSelf and "player" or u, target
+		end
+	end
+	if not has then
+		local entry = byName[pname]
+		if not entry then
+			entry = NewEntry(pname, class)
+			entry.key, entry.spell = bkey, spell
+			entry.unit, entry.target = onSelf and "player" or u, not onSelf and pname or nil
+			byName[pname] = entry
+			scanList[#scanList + 1] = entry
+		end
+		entry.buffs[#entry.buffs + 1] = bkey
+	end
+end
 local function Scan()
 	lowestLeft, lowestDur = nil, nil
 	used = 0
@@ -815,12 +968,12 @@ local function Scan()
 		if #list > 0 then return list, rez, true end
 	end
 	local row = MyRow() or NO_ROW -- classes without buffs go straight to scrolls
-	-- with nobody missing: the buff with the least time left, to be recast
-	local reLeft, reKey, reSpell, reUnit, reTarget
+	reLeft, reKey, reSpell, reUnit, reTarget = nil, nil, nil, nil, nil
+	mine = MY_CLASS == "PALADIN" and RallyDB.single[ME] or NO_ROW
 	local grouped -- byClass is filled on first use and shared by all buffs
 	for _, class in ipairs(CLASSES) do
 		local opt = row[class] and ASSIGN[row[class]]
-		if opt then
+		if opt or next(mine) then
 			if not grouped then
 				grouped = true
 				for _, bucket in pairs(byClass) do wipe(bucket) end
@@ -834,7 +987,7 @@ local function Scan()
 				end
 			end
 			local members = byClass[class]
-			for _, bkey in ipairs(opt.buffs) do
+			for _, bkey in ipairs(opt and opt.buffs or NO_ROW) do
 				local buff = BUFFS[bkey]
 				local spell, lesser
 				if members and #members > 0 and not SkipBuff(bkey, class, size) then spell, lesser = PickSpell(buff) end
@@ -845,42 +998,17 @@ local function Scan()
 					-- everyone around them, so everyone is checked for it
 					local range = onSelf and buff.reach or SpellRange(spell)
 					for _, u in ipairs(members) do
-						local pname = UnitName(u)
-						local p = Person(pname, class)
-						local usable = false
-						if not UnitIsConnected(u) then p.off = true
-						elseif UnitIsDeadOrGhost(u) then p.dead = true
-						elseif UnitIsVisible(u) and InRange(u, range) then usable = true
-						else p.oor = true end
-						if usable then
-							local has, left, dur = HasBuff(u, buff)
-							if not has and not p.missing then p.missing, p.key = true, bkey end
-							if left and (not p.left or left < p.left) then
-								p.left = left
-								if not p.missing then p.key = bkey end
-							end
-							p.key = p.key or bkey
-							if left and (not lowestLeft or left < lowestLeft) then lowestLeft, lowestDur = left, dur end
-							if has and left and (not reLeft or left < reLeft) then
-								local target = not onSelf and pname or nil
-								if not target or (skipUntil[target] or 0) < GetTime() then
-									reLeft, reKey, reSpell = left, bkey, spell
-									reUnit, reTarget = onSelf and "player" or u, target
-								end
-							end
-							if not has then
-								local entry = byName[pname]
-								if not entry then
-									entry = NewEntry(pname, class)
-									entry.key, entry.spell = bkey, spell
-									entry.unit, entry.target = onSelf and "player" or u, not onSelf and pname or nil
-									byName[pname] = entry
-									list[#list + 1] = entry
-								end
-								entry.buffs[#entry.buffs + 1] = bkey
-							end
-						end
+						if not Excepted(u, class) then Check(u, class, bkey, spell, onSelf, range) end
 					end
+				end
+			end
+			-- exceptions come after the class, whose greater blessing would
+			-- overwrite them
+			for _, u in ipairs(members or NO_ROW) do
+				local key = Excepted(u, class)
+				if key then
+					local spell = BUFFS[key].lesser
+					Check(u, class, key, spell, false, SpellRange(spell))
 				end
 			end
 		end
@@ -978,6 +1106,19 @@ local function ArmPaladin(row)
 			end
 		end
 	end
+	local mine = RallyDB.single[ME] or NO_ROW
+	for _, u in ipairs(Units()) do
+		local key = mine[UnitName(u) or ""]
+		local _, class = UnitClass(u)
+		local spell = key and class and Benefits(key, class) and BUFFS[key].lesser
+		if spell and Known(spell) then
+			btn.armedKeys[key] = true
+			if not seen[spell] then
+				seen[spell] = true
+				picks[#picks + 1] = { spell = spell, key = key }
+			end
+		end
+	end
 	if #picks == 0 then return false end
 	for n, pick in ipairs(picks) do -- @none: always the cursor, never my target or myself
 		btn:SetAttribute("rally-macro" .. n, "/cast [@none] " .. pick.spell)
@@ -994,8 +1135,9 @@ local function ArmCombat()
 	btn.armedKeys, btn.armedClasses, btn.armedSpells = {}, nil, nil
 	btn:SetAttribute("rally-n", 0)
 	local row = MyRow()
-	if not row or UnitIsDeadOrGhost("player") then return false end
-	if MY_CLASS == "PALADIN" then return ArmPaladin(row) end
+	if UnitIsDeadOrGhost("player") then return false end
+	if MY_CLASS == "PALADIN" then return ArmPaladin(row or NO_ROW) end
+	if not row then return false end
 	local spells, seen, reagent, needs, keyOf = {}, {}, 0, {}, {}
 	local present = {}
 	for _, u in ipairs(Units()) do
@@ -1275,6 +1417,8 @@ driver:SetScript("OnEvent", function(_, event, unit)
 		RallyDB.assign = RallyDB.assign or {}
 		RallyDB.ids = nil -- leftover of the temporary id export
 		assigns = RallyDB.assign
+		RallyDB.single = RallyDB.single or {}
+		singles = RallyDB.single
 		BuildWindow()
 		BuildButton()
 		UpdateButton()
@@ -1328,6 +1472,7 @@ local function ToggleDebug()
 		Log("debug raid off.")
 	end
 	assigns = debugOn and {} or RallyDB.assign
+	singles = debugOn and {} or RallyDB.single
 	Rally_Refresh()
 	if frame then
 		frame:Show()
@@ -1343,10 +1488,12 @@ SlashCmdList["RALLY"] = function(msg)
 	msg = strlower(strtrim(msg or ""))
 	if msg == "reset" then
 		wipe(assigns)
+		wipe(singles)
 		-- an empty table is an explicit clear (SyncAll sends it as all "-");
 		-- a missing row is not broadcast at all, so mark the roster's rows
 		for _, r in ipairs(Roster()) do
 			assigns[r.name] = {}
+			if r.class == "PALADIN" then singles[r.name] = {} end
 		end
 		Rally.SyncAll()
 		Rally_Refresh()

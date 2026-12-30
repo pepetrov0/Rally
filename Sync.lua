@@ -10,6 +10,10 @@ Rally's own language (paladin AND warrior rows):
                             because some 3.3.5 servers strip "|" from addon
                             messages as a malformed chat-link escape (old
                             senders using "|" are still accepted).
+  X;<caster>;<first>;<name:KEY,...>
+                            that caster's per-player exceptions, sent after the
+                            row; first = 1 replaces them, 0 adds (long lists are
+                            split); "-" = none
   Row edits are broadcast via Rally.SendRow, or all at once via
   Rally.SyncAll, through one paced outgoing queue. Incoming rows are
   accepted from the caster himself or an officer, and validated against
@@ -146,6 +150,22 @@ end
 
 local parts = {} -- reused; always filled to #Rally.CLASSES
 
+-- the exceptions, split to stay under the 255 byte message limit
+local function SendSingles(caster, ch)
+	local t = Rally.Singles()[caster]
+	if not t then return end
+	local head, chunk, first = "X;" .. caster .. ";", "", 1
+	for name, key in pairs(t) do
+		local item = name .. ":" .. key
+		if #chunk + #item > 200 then
+			Send(RALLY_PREFIX, head .. first .. ";" .. chunk, ch)
+			chunk, first = "", 0
+		end
+		chunk = chunk == "" and item or (chunk .. "," .. item)
+	end
+	Send(RALLY_PREFIX, head .. first .. ";" .. (chunk == "" and "-" or chunk), ch)
+end
+
 -- broadcast one caster's row; Rally.lua calls this after every edit
 function Rally.SendRow(caster)
 	if Rally.DebugOn() then return end -- never broadcast the fake raid
@@ -154,9 +174,11 @@ function Rally.SendRow(caster)
 	-- no row means "I have no information", not "clear it": broadcasting it as
 	-- all "-" would wipe the assignment from every client that does know it
 	local row = t[caster]
-	if not row then return end
-	for i, class in ipairs(Rally.CLASSES) do parts[i] = row[class] or "-" end
-	Send(RALLY_PREFIX, "R;" .. caster .. ";" .. table.concat(parts, ","), ch)
+	if row then
+		for i, class in ipairs(Rally.CLASSES) do parts[i] = row[class] or "-" end
+		Send(RALLY_PREFIX, "R;" .. caster .. ";" .. table.concat(parts, ","), ch)
+	end
+	SendSingles(caster, ch)
 end
 
 -- broadcast every grid caster's row (officer) or just ours (everyone else)
@@ -181,7 +203,7 @@ end
 
 local function OnRally(sender, msg, newcomer)
 	if sender == ME then return end
-	local cmd, caster, data = SplitRow(msg)
+	local cmd, caster, data, list = SplitRow(msg)
 	if cmd == "Q" then -- someone joined and cannot see us yet
 		HelloSoon()
 		Rally_Refresh()
@@ -190,10 +212,19 @@ local function OnRally(sender, msg, newcomer)
 		if newcomer then HelloSoon() end -- answer, so a newcomer can see us too
 		Rally_Refresh()
 		return
-	elseif cmd ~= "R" or not caster or not data then
+	elseif (cmd ~= "R" and cmd ~= "X") or not caster or not data then
 		return
 	end
 	if sender ~= caster and not Rally.SenderIsOfficer(sender) then return end
+	if cmd == "X" then
+		local all = Rally.Singles()
+		if data == "1" or not all[caster] then all[caster] = {} end
+		for name, key in string.gmatch(list or "", "([^,:]+):(%u+)") do
+			if Rally.BLESSINGS[key] then all[caster][name] = key end
+		end
+		Rally_Refresh()
+		return
+	end
 	local row, i = {}, 0
 	for tok in string.gmatch(data, "[^,]+") do
 		i = i + 1
@@ -350,7 +381,8 @@ end)
 -- PallyPower -> Rally
 ---------------------------------------------------------------------------
 
-local function SetCell(name, ppClass, blessing)
+-- reassigned: an explicit (M)ASSIGN, whose change of a cell drops its exceptions
+local function SetCell(name, ppClass, blessing, reassigned)
 	if not PP_CLASS[ppClass] then return end
 	known[name] = known[name] or {}
 	known[name][ppClass] = blessing
@@ -360,13 +392,18 @@ local function SetCell(name, ppClass, blessing)
 		if blessing <= 0 then return end -- nothing to clear
 		row = {}; RallyDB.assign[name] = row
 	end
-	row[PP_CLASS[ppClass]] = (blessing > 0) and IdToKey(blessing) or nil
+	local token = PP_CLASS[ppClass]
+	local key = (blessing > 0) and IdToKey(blessing) or nil
+	-- only a change: Rally's own edits come back here as (M)ASSIGN
+	if reassigned and row[token] ~= key then Rally.DropSingles(name, token) end
+	row[token] = key
 	if not next(row) then RallyDB.assign[name] = nil end -- an empty row is "no assignment"
 end
 
 local function ClearPaladin(name)
 	known[name] = {}
 	if RallyDB and RallyDB.assign then RallyDB.assign[name] = nil end
+	Rally.DropSingles(name)
 end
 
 function OnPP(sender, msg, local_)
@@ -388,13 +425,13 @@ function OnPP(sender, msg, local_)
 	elseif cmd == "ASSIGN" then
 		local name, c, v = msg:match("^ASSIGN (%S+) (%d+) (%d+)")
 		if name and (local_ or name == sender or Rally.SenderIsOfficer(sender)) then
-			SetCell(name, tonumber(c), tonumber(v))
+			SetCell(name, tonumber(c), tonumber(v), true)
 			touched = true
 		end
 	elseif cmd == "MASSIGN" then
 		local name, v = msg:match("^MASSIGN (%S+) (%d+)")
 		if name and (local_ or name == sender or Rally.SenderIsOfficer(sender)) then
-			for c = 1, #PP_CLASS do SetCell(name, c, tonumber(v)) end
+			for c = 1, #PP_CLASS do SetCell(name, c, tonumber(v), true) end
 			touched = true
 		end
 	elseif cmd == "CLEAR" then

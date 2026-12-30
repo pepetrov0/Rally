@@ -64,8 +64,10 @@ One row per paladin or warrior, one column per target class:
 
 - **Click** a cell — cycle to the next blessing (paladins) or shout (warriors)
 - **Shift-click** — set the whole paladin row at once (classes that gain nothing from the blessing get none); warrior rows are always set as a whole
-- **Right-click** — cycle to the previous blessing
+- **Right-click** — paladins: a menu with **Clear**, **Clear All** (whole row) and one submenu per blessing: the class, **All** (whole row), or tick single players as exceptions; warriors: cycle to the previous shout
 - **Hover** — tooltip showing the exact spells the cell casts
+
+**Exceptions** give single players the normal (10 min) blessing instead of the class one; a gold dot marks such cells and the tooltip lists them. Assigning the class or the whole row removes them. They sync between Rally users, not to PallyPower.
 
 A player running neither Rally nor PallyPower cannot receive assignments, so their row shows **Missing Rally or Pally power.** in place of the cells instead of stale saved squares.
 
