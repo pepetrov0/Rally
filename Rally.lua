@@ -495,6 +495,23 @@ local function ShowCellMenu(caster, class)
 	EasyMenu(menu, menuFrame, "cursor", 0, 0, "MENU")
 end
 
+-- 3.3.5 can leave children beneath their parent: take the leader's strata and level (one up
+-- if it is the parent) and restack them all. leader == frame restacks in place.
+local function Follow(frame, leader)
+	local function Place(f, strata, level)
+		local old, children, offsets = f:GetFrameLevel(), { f:GetChildren() }, {}
+		for i, child in ipairs(children) do -- read before moving anything
+			offsets[i] = child:GetFrameLevel() - old
+			-- backdrops (ElvUI's, or marked .below) belong underneath
+			if child ~= f.backdrop and not child.below then offsets[i] = math.max(offsets[i], 1) end
+		end
+		f:SetFrameStrata(strata)
+		f:SetFrameLevel(level)
+		for i, child in ipairs(children) do Place(child, strata, math.max(level + offsets[i], 0)) end
+	end
+	Place(frame, leader:GetFrameStrata(), leader:GetFrameLevel() + (frame:GetParent() == leader and 1 or 0))
+end
+
 local function GetRow(i)
 	if rows[i] then return rows[i] end
 	local row = CreateFrame("Frame", nil, frame)
@@ -542,6 +559,7 @@ local function GetRow(i)
 		row.cells[c] = b
 	end
 	rows[i] = row
+	Follow(frame, frame)
 	return row
 end
 
@@ -618,6 +636,8 @@ local function BuildWindow()
 	})
 	frame:EnableMouse(true) -- clicks must not fall through to the world
 	frame:SetScript("OnShow", Rally_Refresh)
+	frame:SetToplevel(true)
+	frame:HookScript("OnShow", function(self) Follow(self, CharacterFrame) end)
 	frame:Hide()
 	tinsert(UISpecialFrames, "RallyFrame")
 
@@ -1056,6 +1076,7 @@ local function GetListLine(i)
 	line.icon:SetPoint("LEFT", 0, 0)
 	line.icon:SetTexCoord(unpack(ICON_CROP))
 	listLines[i] = line
+	Follow(listFrame, listFrame)
 	return line
 end
 
@@ -1321,6 +1342,7 @@ local function BuildList()
 	listFrame:SetBackdropColor(0, 0, 0, 0.8)
 	listFrame:Hide()
 	Skin("list", listFrame)
+	listFrame:HookScript("OnShow", function(self) Follow(self, btn) end)
 end
 
 local function BuildButton()
