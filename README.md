@@ -3,7 +3,7 @@
 *Raid buff assignments for all classes — PallyPower-style, but simple*
 
 ![WoW WotLK 3.3.5a](https://img.shields.io/badge/WoW-Wrath%20of%20the%20Lich%20King%203.3.5a-9b1c1c?style=flat-square)
-![Version](https://img.shields.io/badge/version-1.7.8-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.7.9-blue?style=flat-square)
 
 [Features](#features) • [Installation](#installation) • [Usage](#usage) • [How buffing works](#how-buffing-works) • [PallyPower integration](#pallypower-integration)
 
@@ -56,7 +56,7 @@ An always-visible secure button that states the buff state right on it:
 
 The lowest time left on your buffs is shown at the right edge of the button, green and turning red under 10% of that buff's duration. It reads "All good." when everything is covered; otherwise it shows a "N missing!" count and its icon says which buff it would cast next. The list above the button shows who still needs what until then.
 
-**In combat** the secure button can't change its target, so it is armed just before the pull with what needs no target choice: shouts and Horn of Winter, plus the group buffs (priest prayers, Gift of the Wild, Arcane Brilliance) when you have the reagents for five casts each. Paladins get the targeting cursor: click the button, then click the teammate; with several assigned blessings each click on the button switches to the next one (the button shows which). Whatever can't be armed waits until combat ends, and the list only shows what the armed button can cast. Thorns is only cast in groups of 10 or fewer.
+**In combat** the secure button can't change its target, so it is armed just before the pull with what needs no target choice: shouts and Horn of Winter, plus the group buffs (priest prayers, Gift of the Wild, Arcane Brilliance) when you have the reagents for five casts each. Paladins get the targeting cursor: click the button, then click the teammate; with several assigned blessings each click on the button switches to the next one (the button shows the one your next click gives). Whatever can't be armed waits until combat ends, and the list only shows what the armed button can cast. Thorns is only cast in groups of 10 or fewer.
 
 ### The assignment window
 

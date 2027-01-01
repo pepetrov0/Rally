@@ -1304,8 +1304,8 @@ local function UpdateButton(entering) -- entering: combat starts, lockdown not u
 	-- combat transitions (PLAYER_REGEN_DISABLED/ENABLED), not here
 	if inCombat then -- the button only casts what ArmCombat armed, so say so
 		local armed = btn.armedSpells
-		if armed then -- the blessing on the cursor, before the first click the first one
-			local pick = armed[math.max(btn:GetAttribute("rally-i") or 0, 1)]
+		if armed then -- the blessing the next click gives, not the one last cast
+			local pick = armed[(btn:GetAttribute("rally-i") or 0) % #armed + 1] -- as the click wrapper
 			btn:SetText(BUFFS[pick.key].label)
 			btn.icon:SetTexture(BuffIcon(pick.key))
 			btn.iconFrame:Show()
